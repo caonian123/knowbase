@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ES 接口日志</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/core@1.0.0-beta17/dist/css/tabler.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@6/css/all.min.css">
+    <style>
+        .log-body { max-width: 400px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+        .log-body:hover { white-space: normal; word-break: break-all; }
+        .badge-get { background: #206bc4; } .badge-post { background: #2fb344; }
+        .badge-put { background: #f76707; } .badge-delete { background: #d63939; }
+        .badge-patch { background: #ae3ec9; }
+        .status-2xx { color: #2fb344; } .status-4xx { color: #f76707; } .status-5xx { color: #d63939; }
+    </style>
+</head>
+<body class="theme-light">
+    <div class="page">
+        <div class="page-wrapper">
+            <div class="page-header d-print-none">
+                <div class="container-xl">
+                    <div class="page-pretitle"><a href="/admin">← 返回管理后台</a></div>
+                    <h2 class="page-title"><i class="fa-solid fa-satellite-dish"></i> ES 接口日志</h2>
+                </div>
+            </div>
+            <div class="page-body">
+                <div class="container-xl">
+                    <!-- 搜索表单 -->
+                    <div class="card mb-3">
+                        <div class="card-body">
+                            <form method="get" class="row g-3">
+                                <div class="col-md-3">
+                                    <label class="form-label">关键词</label>
+                                    <input type="text" name="keyword" class="form-control" value="{{ keyword }}" placeholder="路径/请求体/响应体">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label">HTTP 方法</label>
+                                    <select name="method" class="form-select">
+                                        <option value="">全部</option>
+                                        {% for m in ['GET','POST','PUT','DELETE','PATCH'] %}
+                                        <option value="{{ m }}" {% if method == m %}selected{% endif %}>{{ m }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label">状态码</label>
+                                    <input type="number" name="status_code" class="form-control" value="{{ status_code }}" placeholder="如 200">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label">开始日期</label>
+                                    <input type="date" name="start_date" class="form-control" value="{{ start_date }}">
+                                </div>
+                                <div class="col-md-2">
+                                    <label class="form-label">结束日期</label>
+                                    <input type="date" name="end_date" class="form-control" value="{{ end_date }}">
+                                </div>
+                                <div class="col-md-1 d-flex align-items-end">
+                                    <button type="submit" class="btn btn-primary w-100">搜索</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    {% if error_msg %}
+                    <div class="alert alert-danger">ES 查询失败: {{ error_msg }}</div>
+                    {% endif %}
+
+                    <!-- 日志表格 -->
+                    <div class="card">
+                        <div class="card-header"><h3 class="card-title">共 {{ total }} 条记录</h3></div>
+                        <div class="table-responsive">
+                            <table class="table table-vcenter table-hover">
+                                <thead>
+                                    <tr>
+                                        <th>时间</th>
+                                        <th>方法</th>
+                                        <th>路径</th>
+                                        <th>状态码</th>
+                                        <th>耗时(ms)</th>
+                                        <th>客户端IP</th>
+                                        <th>请求体</th>
+                                        <th>响应体</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for log in logs %}
+                                    <tr>
+                                        <td class="text-nowrap">{{ log.get('timestamp', '')[:19] }}</td>
+                                        <td>
+                                            {% set m = log.get('method', '') %}
+                                            <span class="badge badge-{{ m|lower }}">{{ m }}</span>
+                                        </td>
+                                        <td>{{ log.get('path', '') }}</td>
+                                        <td>
+                                            {% set sc = log.get('status_code', 0) %}
+                                            <span class="{% if sc >= 500 %}status-5xx{% elif sc >= 400 %}status-4xx{% else %}status-2xx{% endif %} fw-bold">{{ sc }}</span>
+                                        </td>
+                                        <td>{{ log.get('duration_ms', '') }}</td>
+                                        <td>{{ log.get('client_ip', '') }}</td>
+                                        <td class="log-body" title="{{ log.get('request_body', '') }}">{{ log.get('request_body', '')[:100] }}</td>
+                                        <td class="log-body" title="{{ log.get('response_body', '') }}">{{ log.get('response_body', '')[:100] }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                    {% if not logs and not error_msg %}
+                                    <tr><td colspan="8" class="text-center text-muted py-4">暂无日志数据</td></tr>
+                                    {% endif %}
+                                </tbody>
+                            </table>
+                        </div>
+                        <!-- 分页 -->
+                        {% if total_pages > 1 %}
+                        <div class="card-footer d-flex align-items-center">
+                            <p class="m-0 text-muted">第 {{ page }} / {{ total_pages }} 页</p>
+                            <ul class="pagination m-0 ms-auto">
+                                <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+                                    <a class="page-link" href="?keyword={{ keyword }}&method={{ method }}&status_code={{ status_code }}&start_date={{ start_date }}&end_date={{ end_date }}&page={{ page - 1 }}">上一页</a>
+                                </li>
+                                {% for p in range(1, total_pages + 1) %}
+                                    {% if p == page or (p >= page - 2 and p <= page + 2) or p == 1 or p == total_pages %}
+                                <li class="page-item {% if p == page %}active{% endif %}">
+                                    <a class="page-link" href="?keyword={{ keyword }}&method={{ method }}&status_code={{ status_code }}&start_date={{ start_date }}&end_date={{ end_date }}&page={{ p }}">{{ p }}</a>
+                                </li>
+                                    {% elif p == page - 3 or p == page + 3 %}
+                                <li class="page-item disabled"><span class="page-link">...</span></li>
+                                    {% endif %}
+                                {% endfor %}
+                                <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+                                    <a class="page-link" href="?keyword={{ keyword }}&method={{ method }}&status_code={{ status_code }}&start_date={{ start_date }}&end_date={{ end_date }}&page={{ page + 1 }}">下一页</a>
+                                </li>
+                            </ul>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>
