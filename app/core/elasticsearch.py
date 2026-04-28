@@ -1,7 +1,7 @@
 from elasticsearch import AsyncElasticsearch
 from app.core.config import settings
 
-_es_client: AsyncElasticsearch | None = None
+_es_client: AsyncElasticsearch = None
 
 
 def get_es_client() -> AsyncElasticsearch:

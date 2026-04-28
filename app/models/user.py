@@ -1,22 +1,24 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
-from sqlalchemy.orm import relationship
+from sqlalchemy import Column, String, Boolean, DateTime, Text, ARRAY
 from sqlalchemy.sql import func
 from app.core.database import Base
 
 
 class User(Base):
-    __tablename__ = "account"
-    
-    id = Column(Integer, primary_key=True, index=True)
-    email = Column(String(255), unique=True, index=True, nullable=False)
-    username = Column(String(100), unique=True, index=True, nullable=False)
-    hashed_password = Column(String(255), nullable=False)
-    is_active = Column(Boolean, default=True)
-    is_superuser = Column(Boolean, default=False)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+    """用户表"""
+    __tablename__ = "users"
 
-    biz_roles = relationship("BizRole", secondary="biz_user_role", back_populates="users", lazy="selectin")
+    id = Column(String(64), primary_key=True)
+    username = Column(String(50), unique=True, index=True, nullable=False)
+    password = Column(String(255), nullable=False)
+    email = Column(String(100), unique=True, index=True, nullable=False)
+    avatar = Column(Text, nullable=True)
+    role = Column(String(20), nullable=False, default="user")
+    permissions = Column(ARRAY(String), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    is_deleted = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     def __str__(self):
         return self.username

@@ -7,7 +7,7 @@ from app.core.database import Base
 biz_user_role = Table(
     "biz_user_role",
     Base.metadata,
-    Column("user_id", Integer, ForeignKey("account.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", String(64), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
     Column("role_id", Integer, ForeignKey("biz_role.id", ondelete="CASCADE"), primary_key=True),
 )
 
@@ -31,8 +31,8 @@ class BizRole(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
-    users = relationship("User", secondary=biz_user_role, back_populates="biz_roles", lazy="selectin")
-    workflows = relationship("ApiWorkflow", secondary=biz_role_workflow, back_populates="biz_roles", lazy="selectin")
+    users = relationship("User", secondary=biz_user_role, lazy="select")
+    workflows = relationship("ApiWorkflow", secondary=biz_role_workflow, back_populates="biz_roles", lazy="select")
 
     def __str__(self):
         return self.name

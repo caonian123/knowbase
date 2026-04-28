@@ -122,3 +122,19 @@ curl -X GET "http://localhost:8000/api/v1/users/me" \
 
 ### 缓存
 使用 Redis 进行缓存（已包含在依赖中）
+
+
+# 1. 查看后端日志（关键日志点已添加）
+tail -f logs/app.log | grep "Stream chat request\|prepare_stream\|SSE generation"
+
+# 2. 直接测试后端接口（绕过前端代理）
+curl -X POST http://localhost:8000/api/v1/chat/stream \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <token>" \
+  -d '{"model":"test","message":"hello"}'
+
+# 3. 检查 DB 连接池状态
+# 查看 pool_size / overflow 是否耗尽
+
+# 4. 启动服务
+ source venv/bin/activate && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000

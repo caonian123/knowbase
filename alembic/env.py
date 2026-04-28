@@ -39,10 +39,15 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     from sqlalchemy.ext.asyncio import create_async_engine
-    
+
+    db_url = settings.DATABASE_URL
+    if db_url.startswith("mysql+"):
+        db_url = db_url.replace("mysql+pymysql", "postgresql+asyncpg")
+
     connectable = create_async_engine(
-        settings.DATABASE_URL.replace("mysql+pymysql", "mysql+aiomysql"),
+        db_url,
         poolclass=pool.NullPool,
+        connect_args={"server_settings": {"search_path": settings.DB_SCHEMA}}
     )
 
     async with connectable.connect() as connection:

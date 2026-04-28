@@ -26,7 +26,7 @@ class Contact(Base):
     login_name = Column(String(30), nullable=True, comment="登录名")
     mobile_no = Column(String(11), default="", comment="手机号")
     email = Column(String(50), nullable=True, comment="邮箱")
-    attendance_cardNumber = Column(String(20), nullable=True, comment="考勤号")
+    attendance_cardnumber = Column(String(20), nullable=True, comment="考勤号")
     custom_props = Column(String(255), nullable=True, comment="自定义属性JSON")
     ctime = Column(DateTime, nullable=True, comment="创建时间")
     utime = Column(DateTime, nullable=True, comment="更新时间")

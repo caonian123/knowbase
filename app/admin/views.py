@@ -192,25 +192,19 @@ class UserView(LoggingModelView, model=User):
 
     column_list = [
         User.id, User.username, User.email,
-        User.is_active, User.is_superuser, User.created_at,
+        User.role, User.is_active, User.created_at,
     ]
     column_searchable_list = [User.username, User.email]
     column_sortable_list = [User.id, User.username, User.created_at]
     column_default_sort = ("id", True)
 
-    form_excluded_columns = [User.created_at, User.updated_at]
-    form_ajax_refs = {
-        "biz_roles": {
-            "fields": ("name", "code"),
-            "order_by": "name",
-        },
-    }
+    form_excluded_columns = [User.created_at, User.updated_at, User.last_login_at]
 
     column_labels = {
         "id": "ID", "username": "用户名", "email": "邮箱",
-        "is_active": "启用", "is_superuser": "超级用户",
-        "hashed_password": "密码", "biz_roles": "业务角色",
-        "created_at": "创建时间",
+        "avatar": "头像", "role": "角色", "permissions": "权限",
+        "is_active": "启用", "is_deleted": "已删除",
+        "password": "密码", "created_at": "创建时间",
     }
 
 

@@ -17,7 +17,7 @@ class ApiWorkflow(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
-    biz_roles = relationship("BizRole", secondary="biz_role_workflow", back_populates="workflows", lazy="selectin")
+    biz_roles = relationship("BizRole", secondary="biz_role_workflow", back_populates="workflows", lazy="select")
 
     def __str__(self):
         return f"{self.flow_name} ({self.flow_id})"

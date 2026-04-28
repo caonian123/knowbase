@@ -38,24 +38,29 @@ async def list_my_workflows(
     逻辑：当前用户 → 所属业务角色 → 关联的智能体。
     超级用户返回所有启用的智能体。
     """
-    if current_user.is_superuser:
+    from sqlalchemy import exists
+
+    if current_user.role == "admin":
         result = await db.execute(
             select(ApiWorkflow).where(ApiWorkflow.is_active == True)
         )
-        return list(result.scalars().all())
+        rows = result.scalars().all()
+        return [ApiWorkflowResponse.model_validate(r) for r in rows]
 
-    stmt = (
-        select(ApiWorkflow)
-        .join(biz_role_workflow, biz_role_workflow.c.workflow_id == ApiWorkflow.id)
+    # 使用子查询避免触发 ORM 关联加载，从而绕过 biz_user_role.user_id 类型不匹配问题
+    subq = (
+        select(biz_role_workflow.c.workflow_id)
         .join(biz_user_role, biz_user_role.c.role_id == biz_role_workflow.c.role_id)
-        .where(
-            biz_user_role.c.user_id == current_user.id,
-            ApiWorkflow.is_active == True,
-        )
-        .distinct()
+        .where(biz_user_role.c.user_id == current_user.id)
+        .scalar_subquery()
+    )
+    stmt = select(ApiWorkflow).where(
+        ApiWorkflow.id.in_(subq),
+        ApiWorkflow.is_active == True,
     )
     result = await db.execute(stmt)
-    return list(result.scalars().all())
+    rows = result.scalars().all()
+    return [ApiWorkflowResponse.model_validate(r) for r in rows]
 
 
 @router.get("/access/{flow_id}", response_model=ApiWorkflowResponse)

@@ -1,11 +1,11 @@
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional
+from typing import Optional, List
 from datetime import datetime
 
 
 class UserBase(BaseModel):
     email: EmailStr
-    username: str = Field(..., min_length=3, max_length=100)
+    username: str = Field(..., min_length=3, max_length=50)
 
 
 class UserCreate(UserBase):
@@ -20,11 +20,13 @@ class UserUpdate(BaseModel):
 
 
 class UserResponse(UserBase):
-    id: int
+    id: str
+    avatar: Optional[str] = None
+    role: str = "user"
+    permissions: Optional[List[str]] = None
     is_active: bool
-    is_superuser: bool
-    created_at: datetime
-    
+    created_at: Optional[datetime] = None
+
     class Config:
         from_attributes = True
 

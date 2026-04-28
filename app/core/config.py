@@ -9,10 +9,11 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_PREFIX: str = "/api/v1"
     
-    # 数据库配置
+    # 数据库配置 (KingbaseES / PostgreSQL)
     DATABASE_URL: str
     DB_ECHO: bool = False
-    
+    DB_SCHEMA: str = "newybt"
+
     # Redis 配置
     REDIS_URL: str = "redis://10.32.8.192:6379/0"
     
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     
     # Elasticsearch 配置
     ELASTICSEARCH_URL: str = "http://10.32.8.192:9200"

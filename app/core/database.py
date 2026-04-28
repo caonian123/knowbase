@@ -1,15 +1,144 @@
+import re
+import logging
+import sys
+import types
+
+# =============================================
+# 终极 KingbaseES 兼容性补丁！
+# 在任何模块导入 asyncpg 之前就修复它！
+# =============================================
+try:
+    import asyncpg
+    import asyncpg.introspection
+    import asyncpg.connection
+    import asyncpg.exceptions
+    
+    logger = logging.getLogger(__name__)
+    logger.info("=" * 60)
+    logger.info("Applying ULTIMATE asyncpg-KingbaseES compatibility patches")
+    logger.info("=" * 60)
+    
+    # 1. 直接让 set_type_codec 变成无操作！(注意它是 async 函数！)
+    async def _noop_set_type_codec(self, typename, *, schema='pg_catalog',
+                                  encoder=None, decoder=None, format='text'):
+        logger.debug(f"NO-OP: set_type_codec called for {typename}")
+        return None
+    
+    asyncpg.connection.Connection.set_type_codec = _noop_set_type_codec
+    logger.info("✓ Replaced Connection.set_type_codec with NO-OP")
+    
+    # 2. 修复 _introspect_types
+    _original__introspect_types = asyncpg.connection.Connection._introspect_types
+    
+    async def _patched__introspect_types(self, *args, **kwargs):
+        try:
+            return await _original__introspect_types(self, *args, **kwargs)
+        except Exception as e:
+            logger.warning(f"Ignoring _introspect_types error: {e}")
+            class DummyIntroStmt:
+                name = None
+            return {}, DummyIntroStmt()
+    
+    asyncpg.connection.Connection._introspect_types = _patched__introspect_types
+    logger.info("✓ Patched Connection._introspect_types")
+    
+    # 3. 修复 introspection 函数
+    _original_is_scalar_type = asyncpg.introspection.is_scalar_type
+    _original_is_composite_type = asyncpg.introspection.is_composite_type
+    
+    def _patched_is_scalar_type(typeinfo):
+        try:
+            return _original_is_scalar_type(typeinfo)
+        except KeyError:
+            return False
+    
+    def _patched_is_composite_type(typeinfo):
+        try:
+            return _original_is_composite_type(typeinfo)
+        except KeyError:
+            return False
+    
+    asyncpg.introspection.is_scalar_type = _patched_is_scalar_type
+    asyncpg.introspection.is_composite_type = _patched_is_composite_type
+    logger.info("✓ Patched introspection.is_scalar_type/is_composite_type")
+    
+    logger.info("=" * 60)
+    logger.info("ULTIMATE asyncpg patches applied successfully!")
+    logger.info("=" * 60)
+    
+except Exception as e:
+    print(f"Error applying asyncpg patches: {e}")
+    import traceback
+    traceback.print_exc()
+
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
+from sqlalchemy import event
+from sqlalchemy.dialects.postgresql.base import PGDialect
 
 from app.core.config import settings
 
-# 创建异步引擎
+logger = logging.getLogger(__name__)
+
+# ========== KingbaseES 版本兼容性补丁 ==========
+_original_get_server_version_info = PGDialect._get_server_version_info
+
+def _kingbase_server_version_info(self, connection):
+    try:
+        return _original_get_server_version_info(self, connection)
+    except AssertionError:
+        v = connection.exec_driver_sql("SELECT VERSION()").scalar()
+        m = re.match(r'KingbaseES V(\d+)R(\d+)C(\d+)B(\d+)', v)
+        if m:
+            return tuple(int(x) for x in m.groups())
+        raise
+
+PGDialect._get_server_version_info = _kingbase_server_version_info
+# ==================================================
+
+# ========== 禁用 SQLAlchemy 的 asyncpg JSON 编解码器 ==========
+try:
+    from sqlalchemy.dialects.postgresql import asyncpg as sa_asyncpg
+    
+    async def _dummy_setup_asyncpg_json_codec(conn):
+        logger.debug("NO-OP setup_asyncpg_json_codec called")
+        pass
+    
+    if hasattr(sa_asyncpg, 'AsyncAdapt_asyncpg_dbapi'):
+        if hasattr(sa_asyncpg.AsyncAdapt_asyncpg_dbapi, 'setup_asyncpg_json_codec'):
+            sa_asyncpg.AsyncAdapt_asyncpg_dbapi.setup_asyncpg_json_codec = _dummy_setup_asyncpg_json_codec
+            logger.info("✓ Disabled setup_asyncpg_json_codec")
+        
+        if hasattr(sa_asyncpg.AsyncAdapt_asyncpg_dbapi, 'on_connect'):
+            # 删除 on_connect 属性
+            delattr(sa_asyncpg.AsyncAdapt_asyncpg_dbapi, 'on_connect')
+            logger.info("✓ Removed on_connect from AsyncAdapt_asyncpg_dbapi")
+    
+    if hasattr(sa_asyncpg, 'AsyncAdapt_asyncpg_connection'):
+        if hasattr(sa_asyncpg.AsyncAdapt_asyncpg_connection, '_setup_cursor_type_codecs'):
+            sa_asyncpg.AsyncAdapt_asyncpg_connection._setup_cursor_type_codecs = _dummy_setup_asyncpg_json_codec
+            logger.info("✓ Disabled _setup_cursor_type_codecs")
+    
+    logger.info("✓ All SQLAlchemy asyncpg patches applied!")
+    
+except Exception as e:
+    logger.warning(f"Could not patch SQLAlchemy asyncpg dialect: {e}")
+
+# KingbaseES 基于 PostgreSQL，使用 postgresql+asyncpg 驱动
+db_url = settings.DATABASE_URL
+if db_url.startswith("mysql+"):
+    db_url = db_url.replace("mysql+pymysql", "postgresql+asyncpg")
+
+# 创建异步引擎，指定 schema (search_path)
 engine = create_async_engine(
-    settings.DATABASE_URL.replace("mysql+pymysql", "mysql+aiomysql"),
+    db_url,
     echo=settings.DB_ECHO,
     pool_pre_ping=True,
     pool_size=10,
-    max_overflow=20
+    max_overflow=20,
+    connect_args={
+        "server_settings": {"search_path": settings.DB_SCHEMA}
+    }
 )
 
 # 创建会话工厂

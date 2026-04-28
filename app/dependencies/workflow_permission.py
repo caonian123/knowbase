@@ -26,8 +26,8 @@ async def check_workflow_permission(
     if not workflow:
         raise HTTPException(status_code=404, detail=f"Workflow '{flow_id}' not found or disabled")
 
-    # 超级用户直接放行
-    if current_user.is_superuser:
+    # 管理员直接放行
+    if current_user.role == "admin":
         return workflow
 
     # 查询用户是否通过角色关联了该智能体

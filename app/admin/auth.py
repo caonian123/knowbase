@@ -42,7 +42,7 @@ class AdminAuth(AuthenticationBackend):
         request.session.clear()
         return True
 
-    async def authenticate(self, request: Request) -> RedirectResponse | bool:
+    async def authenticate(self, request: Request) -> RedirectResponse:
         user_id = request.session.get("admin_user_id")
         if not user_id:
             return RedirectResponse(request.url_for("admin:login"), status_code=302)

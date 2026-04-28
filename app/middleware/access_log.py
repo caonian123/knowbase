@@ -1,3 +1,4 @@
+import json
 import time
 import uuid
 import logging
@@ -5,10 +6,11 @@ from datetime import datetime, timezone
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import Response, StreamingResponse
 
 from app.core.config import settings
 from app.core.elasticsearch import get_es_client
+from app.middleware.response_wrapper import should_skip_wrapper, wrap_response_body
 
 logger = logging.getLogger(__name__)
 
@@ -24,7 +26,7 @@ SKIP_EXTENSIONS = {".css", ".js", ".ico", ".png", ".jpg", ".jpeg", ".gif", ".svg
 
 
 class AccessLogMiddleware(BaseHTTPMiddleware):
-    """接口访问日志中间件，将请求/响应信息写入 Elasticsearch"""
+    """接口访问日志中间件，将请求/响应信息写入 Elasticsearch，同时包装响应为统一格式"""
 
     async def dispatch(self, request: Request, call_next) -> Response:
         path = request.url.path
@@ -96,7 +98,27 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             logger.warning(f"Failed to write access log to ES: {e}")
 
-        # 重建响应
+        # 判断是否需要包装响应
+        content_type = response.headers.get("content-type", "")
+        should_wrap = (
+            not should_skip_wrapper(path, content_type)
+            and response.status_code != 204
+            and "application/json" in content_type
+        )
+
+        if should_wrap:
+            wrapped_body, is_wrapped = wrap_response_body(raw_body)
+            if is_wrapped:
+                headers = dict(response.headers)
+                headers["content-length"] = str(len(wrapped_body))
+                return Response(
+                    content=wrapped_body,
+                    status_code=response.status_code,
+                    headers=headers,
+                    media_type="application/json",
+                )
+
+        # 不需要包装，原样返回
         return Response(
             content=raw_body,
             status_code=response.status_code,

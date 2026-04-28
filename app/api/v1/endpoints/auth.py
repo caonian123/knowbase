@@ -1,42 +1,39 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordRequestForm
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import create_access_token
-from app.schemas.user import Token, UserCreate, UserResponse
-from app.services.user_service import UserService
+from app.models.user import User
 from app.repositories.user_repository import UserRepository
+from app.repositories.captcha_repository import CaptchaRepository
+from app.services.auth_service import AuthService
+from app.schemas.auth import LoginRequest, RefreshTokenRequest, TokenResponse
+from app.dependencies.auth import get_current_active_user
 
 router = APIRouter()
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(
-    user_in: UserCreate,
-    db: AsyncSession = Depends(get_db)
-):
-    """用户注册"""
+@router.post("/login", response_model=TokenResponse)
+async def login(request: LoginRequest, db: AsyncSession = Depends(get_db)):
+    """用户登录，获取token"""
     user_repo = UserRepository(db)
-    user_service = UserService(user_repo)
-    return await user_service.create_user(user_in)
+    captcha_repo = CaptchaRepository(db)
+    auth_service = AuthService(user_repo, captcha_repo)
+    token_response = await auth_service.login(request)
+    return token_response
 
 
-@router.post("/login", response_model=Token)
-async def login(
-    form_data: OAuth2PasswordRequestForm = Depends(),
-    db: AsyncSession = Depends(get_db)
+@router.post("/refresh")
+async def refresh_token(request: RefreshTokenRequest):
+    """刷新token"""
+    data = await AuthService.refresh_token(request.refreshToken)
+    return data
+
+
+@router.post("/logout")
+async def logout(
+    current_user: User = Depends(get_current_active_user),
 ):
-    """用户登录"""
-    user_repo = UserRepository(db)
-    user_service = UserService(user_repo)
-    
-    user = await user_service.authenticate(form_data.username, form_data.password)
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password"
-        )
-    
-    access_token = create_access_token(data={"sub": str(user.id)})
-    return {"access_token": access_token, "token_type": "bearer"}
+    """登出"""
+    # TODO: 从请求中获取 refreshToken 并使其失效
+    await AuthService.logout()
+    return None
