@@ -272,23 +272,53 @@ async def delete_circuit_breaker_config(
     return success(message="熔断器配置已删除")
 
 
-@router.get("/circuit-breaker/state/{endpoint}")
+async def _get_cb_config_from_db(endpoint: str):
+    from app.core.database import AsyncSessionLocal
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(CircuitBreakerConfigModel).where(
+                CircuitBreakerConfigModel.endpoint == endpoint,
+                CircuitBreakerConfigModel.enabled == True,
+            )
+        )
+        return result.scalar_one_or_none()
+
+
+@router.get("/circuit-breaker/state")
 async def get_circuit_breaker_state(
-    endpoint: str,
+    endpoint: str = Query(..., description="接口路径"),
     current_user: User = Depends(get_current_active_user),
 ):
     """获取指定接口的熔断器状态"""
     redis = await get_redis()
-    breaker = await CircuitBreakerManager.get_breaker(endpoint, redis=redis)
+    cfg = await _get_cb_config_from_db(endpoint)
+    if not cfg:
+        return {"endpoint": endpoint, "state": "not_configured"}
+
+    config = CircuitBreakerConfig(
+        failure_threshold=cfg.failure_threshold,
+        recovery_timeout=cfg.recovery_timeout,
+        success_threshold=cfg.success_threshold,
+        min_requests=cfg.min_requests,
+        slow_call_threshold=cfg.slow_call_threshold,
+        slow_call_rate_threshold=cfg.slow_call_rate_threshold,
+    )
+    breaker = await CircuitBreakerManager.get_breaker(endpoint, config, redis=redis)
     stats = await breaker.get_stats()
     if stats.get("total_requests", 0) == 0 and stats.get("state") == "closed":
-        return {"endpoint": endpoint, "state": "not_configured"}
+        return {
+            "endpoint": endpoint,
+            "state": "closed",
+            "failure_rate": 0.0,
+            "total_requests": 0,
+            "failed_requests": 0,
+        }
     return stats
 
 
-@router.post("/circuit-breaker/control/{endpoint}")
+@router.post("/circuit-breaker/control")
 async def control_circuit_breaker(
-    endpoint: str,
+    endpoint: str = Query(..., description="接口路径"),
     action: str = Query(..., description="open/close/half_open"),
     duration: Optional[int] = Query(None, description="强制开启持续时间(秒)"),
     current_user: User = Depends(get_current_active_user),
@@ -296,15 +326,20 @@ async def control_circuit_breaker(
     """手动控制熔断器状态"""
     from app.core.circuit_breaker import CircuitState
     redis = await get_redis()
-    breaker = await CircuitBreakerManager.get_breaker(endpoint, redis=redis)
 
-    # 检查熔断器是否有配置
-    stats = await breaker.get_stats()
-    if stats.get("total_requests", 0) == 0 and stats.get("state") == "closed":
-        # 检查是否有对应配置
-        state_str = await redis.hget(breaker._state_key(), "state")
-        if not state_str:
-            raise HTTPException(status_code=404, detail="该接口无熔断器实例")
+    cfg = await _get_cb_config_from_db(endpoint)
+    if not cfg:
+        raise HTTPException(status_code=404, detail="该接口无熔断器配置")
+
+    config = CircuitBreakerConfig(
+        failure_threshold=cfg.failure_threshold,
+        recovery_timeout=cfg.recovery_timeout,
+        success_threshold=cfg.success_threshold,
+        min_requests=cfg.min_requests,
+        slow_call_threshold=cfg.slow_call_threshold,
+        slow_call_rate_threshold=cfg.slow_call_rate_threshold,
+    )
+    breaker = await CircuitBreakerManager.get_breaker(endpoint, config, redis=redis)
 
     state_map = {
         "open": CircuitState.OPEN,
@@ -316,7 +351,6 @@ async def control_circuit_breaker(
         raise HTTPException(status_code=400, detail="无效操作，支持: open/close/half_open")
 
     old_state = (await breaker.get_state()).value
-    # 直接修改 Redis 中的状态
     import time
     await redis.hset(breaker._state_key(), mapping={
         "state": target_state.value,
@@ -324,7 +358,6 @@ async def control_circuit_breaker(
     })
     await redis.expire(breaker._state_key(), 300)
 
-    # 记录手动控制事件
     await CircuitBreakerEventService.record_event(
         endpoint=endpoint,
         event_type="manual_control",

@@ -1,9 +1,9 @@
 from typing import Any
 
 
-from sqlalchemy import Column, String, Boolean, DateTime, Text, ARRAY, Integer
+from sqlalchemy import Column, String, Boolean, DateTime, Text, Integer
 from sqlalchemy.sql import func
-from app.core.database import Base
+from app.core.database import Base, JSONEncodedList
 
 
 class User(Base):
@@ -16,7 +16,7 @@ class User(Base):
     email = Column(String(100), unique=True, index=True, nullable=False)
     avatar: Any = Column(Text, nullable=True)
     role = Column(String(20), nullable=False, default="user")
-    permissions = Column(ARRAY(String), nullable=True)
+    permissions = Column(JSONEncodedList, nullable=True)
     org_id = Column(Integer, nullable=True, comment="所属组织ID")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     last_login_at = Column(DateTime(timezone=True), nullable=True)

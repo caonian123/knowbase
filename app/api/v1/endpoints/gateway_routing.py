@@ -28,6 +28,77 @@ from app.services.config_watcher import ConfigWatcher
 router = APIRouter(dependencies=[Depends(require_permission("gateway:admin"))])
 
 
+def _parse_jsonb(value, default=None):
+    if value is None:
+        return default if default is not None else {}
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return default if default is not None else {}
+    return value
+
+
+def _routing_to_response(config: RoutingConfig) -> dict:
+    return {
+        "id": config.id,
+        "route_id": config.route_id,
+        "name": config.name,
+        "description": config.description,
+        "match_config": _parse_jsonb(config.match_config),
+        "target_config": _parse_jsonb(config.target_config),
+        "weight": config.weight,
+        "priority": config.priority,
+        "enabled": config.enabled,
+        "created_at": config.created_at,
+        "updated_at": config.updated_at,
+    }
+
+
+def _node_to_response(node: ServiceNode) -> dict:
+    return {
+        "id": node.id,
+        "node_id": node.node_id,
+        "service_name": node.service_name,
+        "address": node.address,
+        "weight": node.weight,
+        "is_healthy": node.is_healthy,
+        "is_enabled": node.is_enabled,
+        "health_check_config": _parse_jsonb(node.health_check_config),
+        "exclusion_rules": _parse_jsonb(node.exclusion_rules, default=[]),
+        "last_health_check": node.last_health_check,
+        "created_at": node.created_at,
+        "updated_at": node.updated_at,
+    }
+
+
+def _canary_to_response(release: CanaryRelease) -> dict:
+    return {
+        "id": release.id,
+        "release_id": release.release_id,
+        "service_name": release.service_name,
+        "config": _parse_jsonb(release.config),
+        "status": release.status,
+        "current_stage": release.current_stage,
+        "started_at": release.started_at,
+        "completed_at": release.completed_at,
+        "created_by": release.created_by,
+        "created_at": release.created_at,
+        "updated_at": release.updated_at,
+    }
+
+
+def _service_config_to_response(config: ServiceConfig) -> dict:
+    return {
+        "id": config.id,
+        "service_name": config.service_name,
+        "load_balancer_strategy": config.load_balancer_strategy,
+        "failover_config": _parse_jsonb(config.failover_config),
+        "created_at": config.created_at,
+        "updated_at": config.updated_at,
+    }
+
+
 # ==================== 路由配置 ====================
 
 @router.get("/routing/configs", response_model=List[RoutingConfigResponse])
@@ -47,7 +118,7 @@ async def list_routing_configs(
         query = query.where(RoutingConfig.enabled == enabled)
     query = query.offset(skip).limit(limit).order_by(RoutingConfig.priority.desc())
     result = await db.execute(query)
-    return list(result.scalars().all())
+    return [_routing_to_response(c) for c in result.scalars().all()]
 
 
 @router.post("/routing/configs", response_model=RoutingConfigResponse)
@@ -68,12 +139,10 @@ async def create_routing_config(
     await db.commit()
     await db.refresh(config)
 
-    # 刷新路由匹配器
     await route_matcher.reload()
-    # 发布热更新通知
     await ConfigWatcher.publish_update("routing", f"route:{data.route_id}", "update")
 
-    return config
+    return _routing_to_response(config)
 
 
 @router.put("/routing/configs/{route_id}", response_model=RoutingConfigResponse)
@@ -97,7 +166,7 @@ async def update_routing_config(
     await route_matcher.reload()
     await ConfigWatcher.publish_update("routing", f"route:{route_id}", "update")
 
-    return config
+    return _routing_to_response(config)
 
 
 @router.delete("/routing/configs/{route_id}")
@@ -143,7 +212,7 @@ async def list_service_nodes(
         query = query.where(ServiceNode.is_enabled == is_enabled)
     query = query.offset(skip).limit(limit).order_by(ServiceNode.id.desc())
     result = await db.execute(query)
-    return list(result.scalars().all())
+    return [_node_to_response(n) for n in result.scalars().all()]
 
 
 @router.post("/routing/nodes", response_model=ServiceNodeResponse)
@@ -172,11 +241,10 @@ async def create_service_node(
     await db.commit()
     await db.refresh(node)
 
-    # 使节点池缓存失效
     await ServiceDiscovery.invalidate_pool_cache(data.service_name)
     await ConfigWatcher.publish_update("routing", f"node:{data.node_id}", "update")
 
-    return node
+    return _node_to_response(node)
 
 
 @router.put("/routing/nodes/{node_id}", response_model=ServiceNodeResponse)
@@ -200,7 +268,7 @@ async def update_service_node(
     await ServiceDiscovery.invalidate_pool_cache(node.service_name)
     await ConfigWatcher.publish_update("routing", f"node:{node_id}", "update")
 
-    return node
+    return _node_to_response(node)
 
 
 @router.post("/routing/nodes/{node_id}/toggle")
@@ -277,7 +345,7 @@ async def list_canary_releases(
         query = query.where(CanaryRelease.status == status)
     query = query.offset(skip).limit(limit).order_by(CanaryRelease.id.desc())
     result = await db.execute(query)
-    return list(result.scalars().all())
+    return [_canary_to_response(r) for r in result.scalars().all()]
 
 
 @router.post("/routing/canary", response_model=CanaryReleaseResponse)
@@ -294,7 +362,7 @@ async def create_canary_release(
         config=data.config,
         created_by=current_user.id if hasattr(current_user, 'id') else None,
     )
-    return release
+    return _canary_to_response(release)
 
 
 @router.get("/routing/canary/{release_id}", response_model=CanaryReleaseResponse)
@@ -310,7 +378,7 @@ async def get_canary_release(
     release = result.scalar_one_or_none()
     if not release:
         raise HTTPException(status_code=404, detail="灰度发布不存在")
-    return release
+    return _canary_to_response(release)
 
 
 @router.post("/routing/canary/{release_id}/start")
@@ -398,7 +466,7 @@ async def list_service_configs(
     result = await db.execute(
         select(ServiceConfig).offset(skip).limit(limit).order_by(ServiceConfig.id.desc())
     )
-    return list(result.scalars().all())
+    return [_service_config_to_response(c) for c in result.scalars().all()]
 
 
 @router.post("/routing/services", response_model=ServiceConfigResponse)
@@ -418,7 +486,7 @@ async def create_service_config(
     db.add(config)
     await db.commit()
     await db.refresh(config)
-    return config
+    return _service_config_to_response(config)
 
 
 @router.put("/routing/services/{service_name}", response_model=ServiceConfigResponse)
@@ -442,7 +510,7 @@ async def update_service_config(
     await db.refresh(config)
 
     await ConfigWatcher.publish_update("routing", f"service:{service_name}", "update")
-    return config
+    return _service_config_to_response(config)
 
 
 @router.delete("/routing/services/{service_name}")

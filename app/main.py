@@ -167,6 +167,17 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logging.warning(f"Failed to start HealthChecker: {e}")
 
+    # 预热 IP 黑白名单缓存（DB → Redis）
+    try:
+        from app.core.database import AsyncSessionLocal
+        from app.services.ip_filter_service import IPFilterService
+        async with AsyncSessionLocal() as db:
+            ip_svc = IPFilterService(db=db)
+            await ip_svc._load_to_cache()
+        logging.getLogger(__name__).info("IP filter cache preloaded from database")
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"Failed to preload IP filter cache: {e}")
+
     # 启动 AuditWorker（后台消费 Redis Stream → PG + ES）
     audit_worker_task = None
     try:

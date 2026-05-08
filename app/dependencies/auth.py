@@ -1,5 +1,6 @@
 from functools import wraps
-from fastapi import Depends, HTTPException, status
+from typing import Optional
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -9,10 +10,12 @@ from app.models.user import User
 from app.repositories.user_repository import UserRepository
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 
 async def get_current_user(
-    token: str = Depends(oauth2_scheme),
+    request: Request,
+    token: Optional[str] = Depends(oauth2_scheme_optional),
     db: AsyncSession = Depends(get_db)
 ) -> User:
     credentials_exception = HTTPException(
@@ -21,7 +24,21 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
-    # 检查 JWT 黑名单
+    auth_type = getattr(request.state, "auth_type", None)
+
+    if auth_type == "api_key":
+        user_id = getattr(request.state, "user_id", None)
+        if not user_id:
+            raise credentials_exception
+        user_repo = UserRepository(db)
+        user = await user_repo.get_by_id(str(user_id))
+        if user is None:
+            raise credentials_exception
+        return user
+
+    if not token:
+        raise credentials_exception
+
     if await is_token_blacklisted(token):
         raise credentials_exception
 
@@ -49,43 +66,44 @@ async def get_current_active_user(
     return current_user
 
 
+def _match_permission(user_permissions: list, permission: str) -> bool:
+    for p in user_permissions:
+        if p == permission:
+            return True
+        if p.endswith(':*'):
+            prefix = p[:-1]
+            if permission.startswith(prefix):
+                return True
+        if p == '*':
+            return True
+    return False
+
+
 def require_permission(permission: str):
     """权限装饰器工厂
 
     用法:
         @router.get("/gateway/...", dependencies=[Depends(require_permission("gateway:admin"))])
 
-    或者直接在端点函数中:
+        或者直接在端点函数中:
         async def my_endpoint(user: User = Depends(require_permission("gateway:admin"))):
             ...
     """
     async def permission_checker(
+        request: Request,
         current_user: User = Depends(get_current_active_user)
     ) -> User:
-        # admin 角色拥有所有权限
         if hasattr(current_user, 'role') and current_user.role == 'admin':
             return current_user
 
-        # 检查用户权限列表
         user_permissions = getattr(current_user, 'permissions', []) or []
 
-        # 支持通配符: gateway:admin 匹配 gateway:* 和 *:admin
-        has_permission = False
-        for p in user_permissions:
-            if p == permission:
-                has_permission = True
-                break
-            # 通配符匹配
-            if p.endswith(':*'):
-                prefix = p[:-1]  # gateway:
-                if permission.startswith(prefix):
-                    has_permission = True
-                    break
-            if p == '*':
-                has_permission = True
-                break
+        auth_type = getattr(request.state, "auth_type", None)
+        if auth_type == "api_key":
+            api_key_permissions = getattr(request.state, "permissions", []) or []
+            user_permissions = list(set(user_permissions) | set(api_key_permissions))
 
-        if not has_permission:
+        if not _match_permission(user_permissions, permission):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail=f"Permission denied: requires '{permission}'",

@@ -18,14 +18,20 @@ try:
     logger.info("Applying ULTIMATE asyncpg-KingbaseES compatibility patches")
     logger.info("=" * 60)
     
-    # 1. 直接让 set_type_codec 变成无操作！(注意它是 async 函数！)
-    async def _noop_set_type_codec(self, typename, *, schema='pg_catalog',
-                                  encoder=None, decoder=None, format='text'):
-        logger.debug(f"NO-OP: set_type_codec called for {typename}")
-        return None
+    # 1. set_type_codec 改为 try-catch 版本，成功则注册，失败则跳过
+    _original_set_type_codec = asyncpg.connection.Connection.set_type_codec
     
-    asyncpg.connection.Connection.set_type_codec = _noop_set_type_codec
-    logger.info("✓ Replaced Connection.set_type_codec with NO-OP")
+    async def _safe_set_type_codec(self, typename, *, schema='pg_catalog',
+                                   encoder=None, decoder=None, format='text'):
+        try:
+            return await _original_set_type_codec(self, typename, schema=schema,
+                                                  encoder=encoder, decoder=decoder, format=format)
+        except Exception as e:
+            logger.debug(f"Skipping set_type_codec for {typename} (schema={schema}): {e}")
+            return None
+    
+    asyncpg.connection.Connection.set_type_codec = _safe_set_type_codec
+    logger.info("✓ Patched Connection.set_type_codec with safe fallback")
     
     # 2. 修复 _introspect_types
     _original__introspect_types = asyncpg.connection.Connection._introspect_types
@@ -71,10 +77,36 @@ except Exception as e:
     import traceback
     traceback.print_exc()
 
+import json as _json
+
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
-from sqlalchemy import event
+from sqlalchemy import event, Text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.dialects.postgresql.base import PGDialect
+
+
+class JSONEncodedList(TypeDecorator):
+    """以 TEXT 存储的 JSON 数组类型，替代 ARRAY(String) 以兼容 KingbaseES。
+    Python 侧为 list[str]，数据库侧为 TEXT 存储的 JSON 字符串。
+    """
+    impl = Text
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        return _json.dumps(value, ensure_ascii=False)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if isinstance(value, list):
+            return value
+        try:
+            return _json.loads(value)
+        except (ValueError, TypeError):
+            return []
 
 from app.core.config import settings
 

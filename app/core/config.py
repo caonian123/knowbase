@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     AUTH_ENABLED: bool = True
     RATE_LIMIT_ENABLED: bool = True
     ROUTING_ENABLED: bool = True
+    IP_WHITELIST_ENABLED: bool = False
 
     # Prometheus 监控配置
     METRICS_ENABLED: bool = True

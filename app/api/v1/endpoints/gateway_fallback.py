@@ -20,6 +20,34 @@ from app.services.fallback_service import FallbackService
 router = APIRouter(dependencies=[Depends(require_permission("gateway:admin"))])
 
 
+def _parse_jsonb(value, default=None):
+    if value is None:
+        return default if default is not None else {}
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return default if default is not None else {}
+    return value
+
+
+def _to_response(config: FallbackConfig) -> dict:
+    return {
+        "id": config.id,
+        "endpoint": config.endpoint,
+        "strategy": config.strategy,
+        "default_response": _parse_jsonb(config.default_response),
+        "retry_times": config.retry_times,
+        "retry_interval": config.retry_interval,
+        "retry_backoff": config.retry_backoff,
+        "retry_max_interval": config.retry_max_interval,
+        "buffer_queue_size": config.buffer_queue_size,
+        "enabled": config.enabled,
+        "created_at": config.created_at,
+        "updated_at": config.updated_at,
+    }
+
+
 # ==================== 降级配置 ====================
 
 @router.get("/fallback/configs", response_model=List[FallbackConfigResponse])
@@ -33,7 +61,7 @@ async def list_fallback_configs(
     result = await db.execute(
         select(FallbackConfig).offset(skip).limit(limit).order_by(FallbackConfig.id.desc())
     )
-    return list(result.scalars().all())
+    return [_to_response(c) for c in result.scalars().all()]
 
 
 @router.post("/fallback/configs", response_model=FallbackConfigResponse)
@@ -57,7 +85,7 @@ async def create_fallback_config(
     # 发布配置热更新通知
     await ConfigWatcher.publish_update("fallback", data.endpoint, "update")
 
-    return config
+    return _to_response(config)
 
 
 @router.put("/fallback/configs/{config_id}", response_model=FallbackConfigResponse)
@@ -85,7 +113,7 @@ async def update_fallback_config(
     # 发布配置热更新通知
     await ConfigWatcher.publish_update("fallback", config.endpoint, "update")
 
-    return config
+    return _to_response(config)
 
 
 @router.delete("/fallback/configs/{config_id}")
@@ -117,9 +145,9 @@ async def delete_fallback_config(
 
 # ==================== 降级缓冲队列管理 ====================
 
-@router.get("/fallback/buffer/{endpoint}")
+@router.get("/fallback/buffer")
 async def get_fallback_buffer(
-    endpoint: str,
+    endpoint: str = Query(..., description="接口路径"),
     limit: int = Query(50, ge=1, le=200),
     current_user: User = Depends(get_current_active_user),
 ):

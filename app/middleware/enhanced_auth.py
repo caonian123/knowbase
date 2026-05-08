@@ -52,8 +52,9 @@ class EnhancedAuthMiddleware(BaseHTTPMiddleware):
         request.state.client_ip = client_ip
 
         # IP过滤
-        ip_filter = IPFilterService()
-        allowed, reason = await ip_filter.is_allowed(client_ip, whitelist_enabled=False)
+        async with AsyncSessionLocal() as db:
+            ip_filter = IPFilterService(db=db)
+            allowed, reason = await ip_filter.is_allowed(client_ip, whitelist_enabled=settings.IP_WHITELIST_ENABLED)
         if not allowed:
             await self._log_auth(request, None, "ip_filter", "failure", reason)
             return JSONResponse(
