@@ -254,7 +254,7 @@ SELECT
     COUNT(DISTINCT c.id) AS conversation_count,
     COUNT(DISTINCT m.id) AS message_count,
     MAX(m.created_at) AS last_active_time
-FROM users u
+FROM sys_user u
 LEFT JOIN conversations c ON u.id = c.user_id AND c.is_deleted = FALSE
 LEFT JOIN messages m ON c.id = m.conversation_id AND m.is_deleted = FALSE
 WHERE u.is_deleted = FALSE

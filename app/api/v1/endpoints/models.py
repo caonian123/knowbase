@@ -14,7 +14,7 @@ from app.services.knowledge_service import KnowledgeService
 router = APIRouter()
 
 
-@router.get("", response_model=ModelListResponse)
+@router.get("/models", response_model=ModelListResponse)
 async def get_models(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_active_user),
@@ -26,7 +26,7 @@ async def get_models(
     return ModelListResponse(models=models)
 
 
-@router.get("/knowledge-bases", response_model=KnowledgeBaseListResponse)
+@router.get("/models/knowledge-bases", response_model=KnowledgeBaseListResponse)
 async def get_knowledge_bases(
     search: str = None,
     db: AsyncSession = Depends(get_db),

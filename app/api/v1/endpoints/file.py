@@ -11,7 +11,7 @@ from app.services.file_service import FileService
 router = APIRouter()
 
 
-@router.post("/upload", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/file/upload", response_model=FileResponse, status_code=status.HTTP_201_CREATED)
 async def upload_file(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
@@ -25,7 +25,7 @@ async def upload_file(
     return FileResponse.model_validate(uploaded)
 
 
-@router.delete("/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/file/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_file(
     file_id: str,
     db: AsyncSession = Depends(get_db),

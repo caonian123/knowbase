@@ -16,7 +16,7 @@ from app.services.api_workflow_service import ApiWorkflowService
 router = APIRouter()
 
 
-@router.get("/", response_model=List[ApiWorkflowResponse])
+@router.get("/workflow/", response_model=List[ApiWorkflowResponse])
 async def list_workflows(
     skip: int = 0, limit: int = 100,
     db: AsyncSession = Depends(get_db),
@@ -28,7 +28,7 @@ async def list_workflows(
 
 # ==================== 权限相关接口（放在 /{flow_id} 之前） ====================
 
-@router.get("/my-workflows", response_model=List[ApiWorkflowResponse])
+@router.get("/workflow/my-workflows", response_model=List[ApiWorkflowResponse])
 async def list_my_workflows(
     current_user: User = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
@@ -63,7 +63,7 @@ async def list_my_workflows(
     return [ApiWorkflowResponse.model_validate(r) for r in rows]
 
 
-@router.get("/access/{flow_id}", response_model=ApiWorkflowResponse)
+@router.get("/workflow/access/{flow_id}", response_model=ApiWorkflowResponse)
 async def access_workflow(
     workflow: ApiWorkflow = Depends(check_workflow_permission),
 ):
@@ -73,7 +73,7 @@ async def access_workflow(
 
 # ==================== CRUD ====================
 
-@router.get("/{flow_id}", response_model=ApiWorkflowResponse)
+@router.get("/workflow/{flow_id}", response_model=ApiWorkflowResponse)
 async def get_workflow_by_flow_id(
     flow_id: str,
     db: AsyncSession = Depends(get_db),
@@ -83,7 +83,7 @@ async def get_workflow_by_flow_id(
     return await svc.get_active_by_flow_id(flow_id)
 
 
-@router.post("/", response_model=ApiWorkflowResponse, status_code=201)
+@router.post("/workflow/", response_model=ApiWorkflowResponse, status_code=201)
 async def create_workflow(
     data: ApiWorkflowCreate,
     db: AsyncSession = Depends(get_db),
@@ -93,7 +93,7 @@ async def create_workflow(
     return await svc.create(data)
 
 
-@router.put("/{wf_id}", response_model=ApiWorkflowResponse)
+@router.put("/workflow/{wf_id}", response_model=ApiWorkflowResponse)
 async def update_workflow(
     wf_id: int,
     data: ApiWorkflowUpdate,
@@ -104,7 +104,7 @@ async def update_workflow(
     return await svc.update(wf_id, data)
 
 
-@router.delete("/{wf_id}", status_code=204)
+@router.delete("/workflow/{wf_id}", status_code=204)
 async def delete_workflow(
     wf_id: int,
     db: AsyncSession = Depends(get_db),

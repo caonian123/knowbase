@@ -12,7 +12,7 @@ from app.models.user import User
 router = APIRouter()
 
 
-@router.get("/me", response_model=UserResponse)
+@router.get("/users/me", response_model=UserResponse)
 async def read_users_me(
     current_user: User = Depends(get_current_active_user)
 ):
@@ -20,7 +20,7 @@ async def read_users_me(
     return current_user
 
 
-@router.get("/", response_model=List[UserResponse])
+@router.get("/users/", response_model=List[UserResponse])
 async def read_users(
     skip: int = 0,
     limit: int = 100,
@@ -33,7 +33,7 @@ async def read_users(
     return await user_service.get_users(skip, limit)
 
 
-@router.get("/{user_id}", response_model=UserResponse)
+@router.get("/users/{user_id}", response_model=UserResponse)
 async def read_user(
     user_id: str,
     db: AsyncSession = Depends(get_db),

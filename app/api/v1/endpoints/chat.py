@@ -20,7 +20,7 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
-@router.post("", response_model=ChatResponse)
+@router.post("/chat", response_model=ChatResponse)
 async def chat(
     request: ChatRequest,
     db: AsyncSession = Depends(get_db),
@@ -36,7 +36,7 @@ async def chat(
     return ChatResponse(**result)
 
 
-@router.post("/stream")
+@router.post("/chat/stream")
 async def chat_stream(
     request: ChatRequest,
     db: AsyncSession = Depends(get_db),
@@ -83,7 +83,7 @@ async def chat_stream(
     )
 
 
-@router.post("/stop")
+@router.post("/chat/stop")
 async def stop_chat(
     request: StopChatRequest,
     current_user: User = Depends(get_current_active_user),
@@ -94,7 +94,7 @@ async def stop_chat(
     return {"stopped": True}
 
 
-@router.post("/messages/feedback", response_model=FeedbackResponse)
+@router.post("/chat/messages/feedback", response_model=FeedbackResponse)
 async def message_feedback(
     request: FeedbackRequest,
     db: AsyncSession = Depends(get_db),
@@ -112,7 +112,7 @@ async def message_feedback(
     return FeedbackResponse(**result)
 
 
-@router.post("/messages/feedbacks", response_model=FeedbacksResponse)
+@router.post("/chat/messages/feedbacks", response_model=FeedbacksResponse)
 async def get_feedbacks(
     request: GetFeedbacksRequest,
     db: AsyncSession = Depends(get_db),

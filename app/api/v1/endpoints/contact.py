@@ -15,7 +15,7 @@ from app.services.contact_service import ContactService
 router = APIRouter()
 
 
-@router.get("/")
+@router.get("/contact/")
 async def search_contacts(
     name: Optional[str] = Query(None, description="姓名模糊搜索"),
     no: Optional[str] = Query(None, description="工号搜索"),
@@ -38,7 +38,7 @@ async def search_contacts(
 
 # ==================== 固定路径（必须在 /{uid} 之前） ====================
 
-@router.get("/export/template")
+@router.get("/contact/export/template")
 async def download_template():
     """下载导入模板"""
     import openpyxl
@@ -59,7 +59,7 @@ async def download_template():
     )
 
 
-@router.get("/export/all")
+@router.get("/contact/export/all")
 async def export_contacts(
     department_id: Optional[int] = Query(None, description="按部门导出"),
     db: AsyncSession = Depends(get_db),
@@ -94,7 +94,7 @@ async def export_contacts(
     )
 
 
-@router.post("/import")
+@router.post("/contact/import")
 async def import_contacts(
     file: UploadFile = File(..., description="Excel 文件"),
     db: AsyncSession = Depends(get_db),
@@ -125,7 +125,7 @@ async def import_contacts(
     return {"imported": count}
 
 
-@router.post("/", response_model=ContactResponse, status_code=201)
+@router.post("/contact/", response_model=ContactResponse, status_code=201)
 async def create_contact(data: ContactCreate, db: AsyncSession = Depends(get_db)):
     svc = ContactService(ContactRepository(db))
     return await svc.create(data)
@@ -133,26 +133,26 @@ async def create_contact(data: ContactCreate, db: AsyncSession = Depends(get_db)
 
 # ==================== 参数化路径（放最后） ====================
 
-@router.get("/{uid}", response_model=ContactResponse)
+@router.get("/contact/{uid}", response_model=ContactResponse)
 async def get_contact(uid: int, db: AsyncSession = Depends(get_db)):
     svc = ContactService(ContactRepository(db))
     return await svc.get_by_uid(uid)
 
 
-@router.put("/{uid}", response_model=ContactResponse)
+@router.put("/contact/{uid}", response_model=ContactResponse)
 async def update_contact(uid: int, data: ContactUpdate, db: AsyncSession = Depends(get_db)):
     svc = ContactService(ContactRepository(db))
     return await svc.update(uid, data)
 
 
-@router.put("/{uid}/disable", response_model=ContactResponse)
+@router.put("/contact/{uid}/disable", response_model=ContactResponse)
 async def disable_contact(uid: int, db: AsyncSession = Depends(get_db)):
     """禁用员工"""
     svc = ContactService(ContactRepository(db))
     return await svc.disable(uid)
 
 
-@router.delete("/{uid}", status_code=204)
+@router.delete("/contact/{uid}", status_code=204)
 async def delete_contact(uid: int, db: AsyncSession = Depends(get_db)):
     """软删除员工"""
     svc = ContactService(ContactRepository(db))

@@ -1,0 +1,125 @@
+groups:
+  - name: api-gateway-alerts
+    rules:
+      # ==================== 错误率告警 ====================
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum(rate(gateway_requests_total{status_code=~"5.."}[5m]))
+            /
+            sum(rate(gateway_requests_total[5m]))
+          ) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+          team: gateway
+        annotations:
+          summary: "API Gateway 错误率超过 5%"
+          description: "当前5xx错误率为 {{ $value | humanizePercentage }}，已超过5%阈值，持续2分钟"
+          runbook_url: "https://wiki.internal/runbooks/gateway-high-error-rate"
+
+      - alert: ElevatedErrorRate
+        expr: |
+          (
+            sum(rate(gateway_requests_total{status_code=~"[45].."}[5m]))
+            /
+            sum(rate(gateway_requests_total[5m]))
+          ) > 0.10
+        for: 5m
+        labels:
+          severity: warning
+          team: gateway
+        annotations:
+          summary: "API Gateway 4xx/5xx 错误率超过 10%"
+          description: "当前4xx/5xx错误率为 {{ $value | humanizePercentage }}，持续5分钟"
+
+      # ==================== 延迟告警 ====================
+      - alert: HighP99Latency
+        expr: |
+          histogram_quantile(0.99,
+            sum(rate(gateway_request_duration_seconds_bucket[5m])) by (le)
+          ) > 2.0
+        for: 3m
+        labels:
+          severity: critical
+          team: gateway
+        annotations:
+          summary: "API Gateway P99 延迟超过 2000ms"
+          description: "当前P99延迟为 {{ $value | humanizeDuration }}，已超过2000ms阈值，持续3分钟"
+          runbook_url: "https://wiki.internal/runbooks/gateway-high-latency"
+
+      - alert: ElevatedP95Latency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(gateway_request_duration_seconds_bucket[5m])) by (le)
+          ) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+          team: gateway
+        annotations:
+          summary: "API Gateway P95 延迟超过 1000ms"
+          description: "当前P95延迟为 {{ $value | humanizeDuration }}，持续5分钟"
+
+      # ==================== 熔断器告警 ====================
+      - alert: CircuitBreakerOpen
+        expr: circuit_breaker_state == 2
+        for: 1m
+        labels:
+          severity: critical
+          team: gateway
+        annotations:
+          summary: "熔断器已打开: {{ $labels.endpoint }}"
+          description: "端点 {{ $labels.endpoint }} 的熔断器已打开，请求被拒绝"
+          runbook_url: "https://wiki.internal/runbooks/circuit-breaker-open"
+
+      - alert: CircuitBreakerHalfOpen
+        expr: circuit_breaker_state == 1
+        for: 3m
+        labels:
+          severity: warning
+          team: gateway
+        annotations:
+          summary: "熔断器半开: {{ $labels.endpoint }}"
+          description: "端点 {{ $labels.endpoint }} 的熔断器处于半开状态，正在尝试恢复"
+
+      # ==================== 限流告警 ====================
+      - alert: HighRateLimitRejection
+        expr: |
+          sum(rate(rate_limit_rejected_total[5m])) by (endpoint)
+          /
+          sum(rate(gateway_requests_total[5m])) by (endpoint) > 0.2
+        for: 5m
+        labels:
+          severity: warning
+          team: gateway
+        annotations:
+          summary: "端点 {{ $labels.endpoint }} 限流拒绝率超过 20%"
+          description: "该端点的请求拒绝率为 {{ $value | humanizePercentage }}，可能需要调整限流配置"
+
+      # ==================== 上游服务告警 ====================
+      - alert: HighUpstreamLatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(routing_upstream_latency_bucket[5m])) by (le, service_name)
+          ) > 3.0
+        for: 3m
+        labels:
+          severity: warning
+          team: gateway
+        annotations:
+          summary: "上游服务 {{ $labels.service_name }} P95延迟超过 3000ms"
+          description: "上游服务 {{ $labels.service_name }} 的P95延迟为 {{ $value | humanizeDuration }}"
+
+      # ==================== 全局健康告警 ====================
+      - alert: AllNodesUnhealthy
+        expr: |
+          count(routing_upstream_latency_count) == 0
+        for: 2m
+        labels:
+          severity: critical
+          team: gateway
+        annotations:
+          summary: "所有服务节点不可达"
+          description: "没有可用的上游服务节点，网关无法转发请求"
+          runbook_url: "https://wiki.internal/runbooks/all-nodes-unhealthy"

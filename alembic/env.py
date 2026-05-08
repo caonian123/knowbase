@@ -9,7 +9,9 @@ from app.core.database import Base
 from app.models import *
 
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# 转义 % 字符，避免 configparser 插值解析错误
+_db_url = settings.DATABASE_URL.replace("%", "%%")
+config.set_main_option("sqlalchemy.url", _db_url)
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)

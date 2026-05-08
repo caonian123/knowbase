@@ -98,11 +98,11 @@ async def db_execute(sql, *args):
 async def setup_test_user():
     """创建或更新测试用户"""
     password_hash = pwd_context.hash(TEST_PASSWORD)
-    rows = await db_exec("SELECT id FROM users WHERE username = $1", TEST_USERNAME)
+    rows = await db_exec("SELECT id FROM sys_user WHERE username = $1", TEST_USERNAME)
     if rows:
         user_id = rows[0]["id"]
         await db_execute(
-            "UPDATE users SET password = $1, is_active = true, is_deleted = false WHERE id = $2",
+            "UPDATE sys_user SET password = $1, is_active = true, is_deleted = false WHERE id = $2",
             password_hash, user_id,
         )
         print(f"  [SETUP] 更新测试用户: {TEST_USERNAME} (id={user_id})")
@@ -110,7 +110,7 @@ async def setup_test_user():
     else:
         user_id = f"apitest-{PREFIX}"
         await db_execute(
-            "INSERT INTO users (id, username, password, email, role, is_active, is_deleted) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            "INSERT INTO sys_user (id, username, password, email, role, is_active, is_deleted) VALUES ($1, $2, $3, $4, $5, $6, $7)",
             user_id, TEST_USERNAME, password_hash, TEST_EMAIL, "user", True, False,
         )
         print(f"  [SETUP] 创建测试用户: {TEST_USERNAME} (id={user_id})")
@@ -179,7 +179,7 @@ async def cleanup():
         else:
             fail("DELETE", f"/remote/config/{TEST_DATA['remote_id']}", r.status_code, r.text[:100])
 
-    await db_execute("DELETE FROM users WHERE username = $1", TEST_USERNAME)
+    await db_execute("DELETE FROM sys_user WHERE username = $1", TEST_USERNAME)
     print(f"  [CLEANUP] 删除测试用户: {TEST_USERNAME}")
 
 

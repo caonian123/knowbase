@@ -1,5 +1,6 @@
 import json
 import logging
+from datetime import datetime, timezone
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -32,9 +33,9 @@ def should_skip_wrapper(path: str, content_type: str) -> bool:
     return False
 
 
-def wrap_response_body(raw_body: bytes) -> tuple[bytes, bool]:
+def wrap_response_body(raw_body: bytes, request: Request) -> tuple[bytes, bool]:
     """
-    包装响应体为统一格式。
+    包装响应体为统一格式（含 request_id + timestamp）。
     返回 (wrapped_body, is_wrapped)
     """
     if not raw_body:
@@ -52,13 +53,21 @@ def wrap_response_body(raw_body: bytes) -> tuple[bytes, bool]:
         and "message" in original_data
         and "data" in original_data
     ):
-        return raw_body, False
+        # 已有统一格式，补全 request_id 和 timestamp（如缺失）
+        if "request_id" not in original_data:
+            original_data["request_id"] = getattr(request.state, "request_id", "")
+        if "timestamp" not in original_data:
+            original_data["timestamp"] = datetime.now(timezone.utc).isoformat()
+        wrapped_body = json.dumps(original_data, ensure_ascii=False, default=str).encode("utf-8")
+        return wrapped_body, True
 
     # 包装为统一格式
     wrapped = {
         "code": 0,
         "message": "success",
         "data": original_data,
+        "request_id": getattr(request.state, "request_id", ""),
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
     wrapped_body = json.dumps(wrapped, ensure_ascii=False, default=str).encode("utf-8")
@@ -68,9 +77,9 @@ def wrap_response_body(raw_body: bytes) -> tuple[bytes, bool]:
 class ResponseWrapperMiddleware(BaseHTTPMiddleware):
     """
     统一响应包装中间件。
-    将 JSON 响应自动包装为 {"code": 0, "message": "success", "data": ...} 格式。
+    将 JSON 响应自动包装为 {"code": 0, "message": "success", "data": ..., "request_id": ..., "timestamp": ...} 格式。
     排除 StreamingResponse、非 JSON 响应、204 无返回体、admin/health 等路径。
-    对于已经是 {code, message, data} 格式的响应不重复包装。
+    对于已经是 {code, message, data} 格式的响应补全 request_id 和 timestamp。
     """
 
     async def dispatch(self, request: Request, call_next) -> Response:
@@ -106,7 +115,7 @@ class ResponseWrapperMiddleware(BaseHTTPMiddleware):
         raw_body = b"".join(response_chunks)
 
         # 包装响应体
-        wrapped_body, is_wrapped = wrap_response_body(raw_body)
+        wrapped_body, is_wrapped = wrap_response_body(raw_body, request)
 
         # 更新 headers
         headers = dict(response.headers)

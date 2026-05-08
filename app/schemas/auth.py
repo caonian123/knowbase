@@ -18,6 +18,7 @@ class UserInfo(BaseModel):
     avatar: Optional[str] = None
     role: str = "user"
     permissions: List[str] = []
+    orgId: Optional[int] = None
     createdAt: Optional[str] = None
     lastLoginAt: Optional[str] = None
 

@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.get("", response_model=ConversationListResponse)
+@router.get("/conversation", response_model=ConversationListResponse)
 async def get_conversations(
     search: Optional[str] = None,
     page: int = 1,
@@ -49,7 +49,7 @@ async def get_conversations(
     )
 
 
-@router.post("", response_model=ConversationResponse, status_code=201)
+@router.post("/conversation", response_model=ConversationResponse, status_code=201)
 async def create_conversation(
     request: CreateConversationRequest,
     db: AsyncSession = Depends(get_db),
@@ -67,7 +67,7 @@ async def create_conversation(
     return ConversationResponse.model_validate(conversation)
 
 
-@router.get("/{conversation_id}", response_model=ConversationDetailResponse)
+@router.get("/conversation/{conversation_id}", response_model=ConversationDetailResponse)
 async def get_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),
@@ -126,7 +126,7 @@ async def get_conversation(
         raise HTTPException(status_code=500, detail="获取会话详情失败，请稍后重试")
 
 
-@router.put("/{conversation_id}", response_model=ConversationResponse)
+@router.put("/conversation/{conversation_id}", response_model=ConversationResponse)
 async def rename_conversation(
     conversation_id: str,
     request: RenameConversationRequest,
@@ -146,7 +146,7 @@ async def rename_conversation(
     return ConversationResponse.model_validate(conversation)
 
 
-@router.delete("/{conversation_id}", status_code=200)
+@router.delete("/conversation/{conversation_id}", status_code=200)
 async def delete_conversation(
     conversation_id: str,
     db: AsyncSession = Depends(get_db),

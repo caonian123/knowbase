@@ -130,6 +130,3 @@ class KnowledgeBaseListResponse(BaseModel):
     knowledgeBases: List[KnowledgeBase]
 
 
-class CaptchaResponse(BaseModel):
-    captchaId: str
-    image: str

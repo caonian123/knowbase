@@ -8,7 +8,7 @@ from app.core.elasticsearch import get_es_client
 router = APIRouter()
 
 
-@router.get("/")
+@router.get("/logs/")
 async def search_logs(
     keyword: Optional[str] = Query(None, description="关键词搜索（路径/请求体/响应体）"),
     method: Optional[str] = Query(None, description="HTTP 方法: GET, POST, PUT, DELETE"),
@@ -84,7 +84,7 @@ async def search_logs(
     }
 
 
-@router.get("/stats")
+@router.get("/logs/stats")
 async def log_stats(
     start_date: Optional[date] = Query(None, description="开始日期"),
     end_date: Optional[date] = Query(None, description="结束日期"),
@@ -158,7 +158,7 @@ async def log_stats(
     }
 
 
-@router.get("/{log_id}")
+@router.get("/logs/{log_id}")
 async def get_log_detail(log_id: str):
     """获取单条日志详情"""
     es = get_es_client()

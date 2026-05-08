@@ -17,7 +17,7 @@ router = APIRouter()
 
 # ==================== 配置管理 CRUD ====================
 
-@router.get("/config", response_model=List[RemoteUrlResponse])
+@router.get("/remote/config", response_model=List[RemoteUrlResponse])
 async def list_remote_urls(
     skip: int = 0, limit: int = 100,
     db: AsyncSession = Depends(get_db),
@@ -27,7 +27,7 @@ async def list_remote_urls(
     return await svc.get_all(skip, limit)
 
 
-@router.post("/config", response_model=RemoteUrlResponse, status_code=201)
+@router.post("/remote/config", response_model=RemoteUrlResponse, status_code=201)
 async def create_remote_url(
     data: RemoteUrlCreate,
     db: AsyncSession = Depends(get_db),
@@ -37,7 +37,7 @@ async def create_remote_url(
     return await svc.create(data)
 
 
-@router.put("/config/{remote_id}", response_model=RemoteUrlResponse)
+@router.put("/remote/config/{remote_id}", response_model=RemoteUrlResponse)
 async def update_remote_url(
     remote_id: int,
     data: RemoteUrlUpdate,
@@ -48,7 +48,7 @@ async def update_remote_url(
     return await svc.update(remote_id, data)
 
 
-@router.delete("/config/{remote_id}", status_code=204)
+@router.delete("/remote/config/{remote_id}", status_code=204)
 async def delete_remote_url(
     remote_id: int,
     db: AsyncSession = Depends(get_db),
@@ -61,7 +61,7 @@ async def delete_remote_url(
 # ==================== 请求代理转发 ====================
 
 @router.api_route(
-    "/proxy/{route_key}",
+    "/remote/proxy/{route_key}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
 )
 async def proxy_request(
