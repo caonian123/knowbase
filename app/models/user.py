@@ -17,7 +17,7 @@ class User(Base):
     avatar: Any = Column(Text, nullable=True)
     role = Column(String(20), nullable=False, default="user")
     permissions = Column(JSONEncodedList, nullable=True)
-    org_id = Column(Integer, nullable=True, comment="所属组织ID")
+    org_id = Column(String(50), nullable=True, comment="所属组织ID")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     last_login_at = Column(DateTime(timezone=True), nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)

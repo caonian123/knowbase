@@ -230,28 +230,25 @@ class AuditLogArchiver:
 
         try:
             async with AsyncSessionLocal() as db:
-                # 将过期热数据插入归档表
                 await db.execute(text("""
                     INSERT INTO sys_audit_logs_archive 
-                    (timestamp, request_id, method, path, status_code, duration_ms, 
+                    (timestamp, request_id, method, path, status_code, response_time,
                      client_ip, user_id, username, auth_type, phase, module)
-                    SELECT timestamp, request_id, method, path, status_code, duration_ms,
+                    SELECT timestamp, request_id, method, path, status_code, response_time,
                            client_ip, user_id, username, auth_type, phase, module
                     FROM sys_audit_logs_hot
-                    WHERE timestamp < NOW() - INTERVAL ':days days'
-                """), {"days": AuditLogArchiver.HOT_DATA_RETENTION_DAYS})
+                    WHERE timestamp < NOW() - make_interval(days => :hot_days)
+                """), {"hot_days": AuditLogArchiver.HOT_DATA_RETENTION_DAYS})
 
-                # 删除已归档的热数据
                 await db.execute(text("""
                     DELETE FROM sys_audit_logs_hot
-                    WHERE timestamp < NOW() - INTERVAL ':days days'
-                """), {"days": AuditLogArchiver.HOT_DATA_RETENTION_DAYS})
+                    WHERE timestamp < NOW() - make_interval(days => :hot_days)
+                """), {"hot_days": AuditLogArchiver.HOT_DATA_RETENTION_DAYS})
 
-                # 删除超过保留期的归档数据
                 await db.execute(text("""
                     DELETE FROM sys_audit_logs_archive
-                    WHERE timestamp < NOW() - INTERVAL ':days days'
-                """), {"days": AuditLogArchiver.ARCHIVE_RETENTION_DAYS})
+                    WHERE timestamp < NOW() - make_interval(days => :archive_days)
+                """), {"archive_days": AuditLogArchiver.ARCHIVE_RETENTION_DAYS})
 
                 await db.commit()
                 logger.info("Audit log archiving completed")
@@ -261,7 +258,7 @@ class AuditLogArchiver:
 
     @staticmethod
     async def create_archive_tables():
-        """创建归档表（如果不存在）"""
+        """创建归档表（如果不存在），结构与 AuditLogHot ORM 模型保持一致"""
         from app.core.database import AsyncSessionLocal
         from sqlalchemy import text
 
@@ -270,40 +267,55 @@ class AuditLogArchiver:
                 await db.execute(text("""
                     CREATE TABLE IF NOT EXISTS sys_audit_logs_hot (
                         id BIGSERIAL PRIMARY KEY,
+                        request_id VARCHAR(64) NOT NULL,
                         timestamp TIMESTAMPTZ NOT NULL,
-                        request_id VARCHAR(64),
-                        method VARCHAR(10),
-                        path VARCHAR(500),
-                        status_code INTEGER,
-                        duration_ms FLOAT,
-                        client_ip VARCHAR(50),
+                        client_ip INET NOT NULL,
                         user_id VARCHAR(64),
-                        username VARCHAR(50),
-                        auth_type VARCHAR(20),
+                        username VARCHAR(100),
+                        method VARCHAR(10) NOT NULL,
+                        path VARCHAR(500) NOT NULL,
+                        query_string TEXT,
+                        status_code INTEGER NOT NULL,
+                        response_time INTEGER,
+                        request_size INTEGER,
+                        response_size INTEGER,
+                        user_agent TEXT,
+                        referer VARCHAR(500),
+                        headers_hash VARCHAR(64),
+                        body_hash VARCHAR(64),
+                        error_message TEXT,
                         phase VARCHAR(20),
-                        module VARCHAR(30)
+                        module VARCHAR(20),
+                        created_at TIMESTAMPTZ DEFAULT NOW()
                     )
                 """))
 
                 await db.execute(text("""
                     CREATE TABLE IF NOT EXISTS sys_audit_logs_archive (
                         id BIGSERIAL PRIMARY KEY,
+                        request_id VARCHAR(64) NOT NULL,
                         timestamp TIMESTAMPTZ NOT NULL,
-                        request_id VARCHAR(64),
-                        method VARCHAR(10),
-                        path VARCHAR(500),
-                        status_code INTEGER,
-                        duration_ms FLOAT,
-                        client_ip VARCHAR(50),
+                        client_ip INET,
                         user_id VARCHAR(64),
-                        username VARCHAR(50),
-                        auth_type VARCHAR(20),
+                        username VARCHAR(100),
+                        method VARCHAR(10) NOT NULL,
+                        path VARCHAR(500) NOT NULL,
+                        query_string TEXT,
+                        status_code INTEGER,
+                        response_time INTEGER,
+                        request_size INTEGER,
+                        response_size INTEGER,
+                        user_agent TEXT,
+                        referer VARCHAR(500),
+                        headers_hash VARCHAR(64),
+                        body_hash VARCHAR(64),
+                        error_message TEXT,
                         phase VARCHAR(20),
-                        module VARCHAR(30)
+                        module VARCHAR(20),
+                        created_at TIMESTAMPTZ DEFAULT NOW()
                     )
                 """))
 
-                # 创建索引
                 await db.execute(text("""
                     CREATE INDEX IF NOT EXISTS idx_audit_hot_timestamp 
                     ON sys_audit_logs_hot (timestamp)

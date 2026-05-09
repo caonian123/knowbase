@@ -63,6 +63,12 @@ async def create_organization(
     if existing:
         raise HTTPException(status_code=400, detail="组织编码已存在")
 
+    # 检查父组织是否存在
+    if data.parent_id is not None:
+        parent = await svc.get_by_id(data.parent_id)
+        if not parent:
+            raise HTTPException(status_code=400, detail="上级组织不存在")
+
     org = await svc.create(
         name=data.name,
         code=data.code,
@@ -84,10 +90,22 @@ async def update_organization(
     """更新组织机构"""
     svc = OrganizationService(db)
     # 检查编码唯一性
-    if data.code:
+    if data.code is not None:
         existing = await svc.get_by_code(data.code)
         if existing and existing.id != org_id:
             raise HTTPException(status_code=400, detail="组织编码已存在")
+
+    # 检查父组织是否存在（且不能设为自己或自己的子组织）
+    if data.parent_id is not None:
+        if data.parent_id == org_id:
+            raise HTTPException(status_code=400, detail="不能将自己设为上级组织")
+        parent = await svc.get_by_id(data.parent_id)
+        if not parent:
+            raise HTTPException(status_code=400, detail="上级组织不存在")
+        # 检查是否形成了循环引用
+        descendant_ids = await svc.get_descendant_ids(org_id)
+        if data.parent_id in descendant_ids:
+            raise HTTPException(status_code=400, detail="不能将子组织设为上级组织，会形成循环引用")
 
     org = await svc.update(org_id, **data.model_dump(exclude_unset=True))
     if not org:

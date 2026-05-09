@@ -49,7 +49,7 @@ async def run_async_migrations() -> None:
     connectable = create_async_engine(
         db_url,
         poolclass=pool.NullPool,
-        connect_args={"server_settings": {"search_path": settings.DB_SCHEMA}}
+        connect_args={"server_settings": {"search_path": f"{settings.DB_SCHEMA},pg_catalog"}}
     )
 
     async with connectable.connect() as connection:

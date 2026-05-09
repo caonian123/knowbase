@@ -189,43 +189,39 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    # 关闭时：停止 HealthChecker
     if health_checker_task:
         health_checker_task.cancel()
         try:
             await health_checker_task
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
         try:
             from app.services.service_discovery import health_checker
             health_checker.stop()
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
 
-    # 关闭时：停止 AuditWorker
     if audit_worker_task:
         audit_worker_task.cancel()
         try:
             await audit_worker_task
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
         try:
             from app.workers import audit_worker
             await audit_worker.stop()
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
 
-    # 关闭时：停止配置监听
     try:
         await config_watcher.stop()
-    except Exception:
+    except (asyncio.CancelledError, Exception):
         pass
 
-    # 关闭时：丢弃所有动态路由
     try:
         from app.core.dynamic_router_registry import dynamic_router_registry
         await dynamic_router_registry.discard_all()
-    except Exception:
+    except (asyncio.CancelledError, Exception):
         pass
 
     # 关闭时：释放连接

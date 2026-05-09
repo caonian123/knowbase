@@ -1,6 +1,6 @@
 """网关管理相关 Schema"""
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, field_validator
+from typing import Optional, List, Dict, Any, Union
 from datetime import datetime
 
 
@@ -99,6 +99,8 @@ class OrganizationResponse(BaseModel):
     name: str
     code: str
     parent_id: Optional[int] = None
+    path: Optional[str] = None
+    level: Optional[int] = None
     description: Optional[str] = None
     leader: Optional[str] = None
     sort_order: int = 0
@@ -311,6 +313,13 @@ class AuthLogResponse(BaseModel):
     failure_reason: Optional[str] = None
     created_at: Optional[datetime] = None
 
+    @field_validator("ip_address", mode="before")
+    @classmethod
+    def coerce_ip_address(cls, v):
+        if v is not None and not isinstance(v, str):
+            return str(v)
+        return v
+
     class Config:
         from_attributes = True
 
@@ -476,6 +485,17 @@ class UserManageResponse(BaseModel):
     created_at: Optional[datetime] = None
     last_login_at: Optional[datetime] = None
     roles: List[RoleResponse] = []
+
+    @field_validator('org_id', mode='before')
+    @classmethod
+    def coerce_org_id(cls, v):
+        """将 DB varchar 类型的 org_id 转换为 int"""
+        if v is None:
+            return None
+        try:
+            return int(v)
+        except (ValueError, TypeError):
+            return None
 
     class Config:
         from_attributes = True

@@ -81,7 +81,7 @@ import json as _json
 
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import declarative_base
-from sqlalchemy import event, Text
+from sqlalchemy import event, Text, MetaData
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.dialects.postgresql.base import PGDialect
 
@@ -162,6 +162,10 @@ if db_url.startswith("mysql+"):
     db_url = db_url.replace("mysql+pymysql", "postgresql+asyncpg")
 
 # 创建异步引擎，指定 schema (search_path)
+# 重要：必须显式将 pg_catalog 放在用户 schema 之后！
+# 否则 PostgreSQL/KingbaseES 会隐式先搜索 pg_catalog，
+# 导致系统视图（如 sys_roles）覆盖用户同名表
+_search_path = f"{settings.DB_SCHEMA},pg_catalog"
 engine = create_async_engine(
     db_url,
     echo=settings.DB_ECHO,
@@ -169,7 +173,7 @@ engine = create_async_engine(
     pool_size=10,
     max_overflow=20,
     connect_args={
-        "server_settings": {"search_path": settings.DB_SCHEMA}
+        "server_settings": {"search_path": _search_path}
     }
 )
 
@@ -183,7 +187,10 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 # 声明基类
-Base = declarative_base()
+# 重要：必须指定 schema，否则 KingbaseES 系统视图（如 sys_catalog.sys_roles）
+# 会遮蔽用户同名表，导致查询到错误的表结构
+metadata = MetaData(schema=settings.DB_SCHEMA)
+Base = declarative_base(metadata=metadata)
 
 
 async def get_db():
