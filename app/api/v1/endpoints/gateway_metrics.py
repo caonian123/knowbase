@@ -36,19 +36,39 @@ async def get_monitoring_overview(
 ):
     """获取网关运行状态概览（用于前端 Dashboard）"""
     from app.core.redis_client import get_redis
+    from app.core.metrics import gateway_requests_total, rate_limit_rejected_total, REGISTRY
 
     overview = {
         "uptime_seconds": 0,
+        "total_requests": 0,
         "middleware_status": {
             "audit_log": settings.AUDIT_LOG_ENABLED,
             "auth": settings.AUTH_ENABLED,
             "rate_limit": settings.RATE_LIMIT_ENABLED,
+            "routing": settings.ROUTING_ENABLED,
             "metrics": settings.METRICS_ENABLED,
         },
+        "storage_status": {},
         "circuit_breakers": {},
         "rate_limit_summary": {},
         "service_nodes": {},
     }
+
+    try:
+        import app.main as main_module
+        overview["uptime_seconds"] = round(time.time() - getattr(main_module, '_start_time', time.time()), 1)
+    except Exception:
+        pass
+
+    try:
+        prom_requests_total = 0
+        for metric in REGISTRY.collect():
+            if metric.name == "gateway_requests_total":
+                for sample in metric.samples:
+                    prom_requests_total += int(sample.value)
+        overview["total_requests"] = prom_requests_total
+    except Exception:
+        pass
 
     try:
         redis = await get_redis()
@@ -61,7 +81,7 @@ async def get_monitoring_overview(
             "open": sum(1 for s in cb_stats if s.get("state") == "open"),
             "half_open": sum(1 for s in cb_stats if s.get("state") == "half_open"),
             "closed": sum(1 for s in cb_stats if s.get("state") == "closed"),
-            "details": cb_stats[:10],  # 最近10个
+            "details": cb_stats[:10],
         }
 
         # 限流概览（从 Redis 统计）
@@ -71,16 +91,73 @@ async def get_monitoring_overview(
 
         total_rejected = 0
         total_allowed = 0
-        for key in rate_limit_keys[:24]:  # 最近24小时
+        for key in rate_limit_keys[:24]:
             data = await redis.hgetall(key)
             total_allowed += int(data.get("allowed_requests", data.get("allowed", 0)))
             total_rejected += int(data.get("rejected_requests", data.get("rejected", 0)))
 
+        # 从 Prometheus 获取更精确的限流拒绝总量
+        prom_rejected_total = 0
+        try:
+            for metric in REGISTRY.collect():
+                if metric.name == "rate_limit_rejected_total":
+                    for sample in metric.samples:
+                        prom_rejected_total += int(sample.value)
+        except Exception:
+            pass
+
+        rl_total = total_allowed + total_rejected
+        effective_total = overview["total_requests"] if overview["total_requests"] > 0 else rl_total
+        effective_rejected = prom_rejected_total if prom_rejected_total > 0 else total_rejected
+
+        if overview["total_requests"] > 0:
+            pass
+        elif rl_total > 0:
+            overview["total_requests"] = rl_total
+        else:
+            try:
+                from app.core.database import get_db
+                from sqlalchemy import text
+                async for db_session in get_db():
+                    result = await db_session.execute(text("SELECT COUNT(*) FROM audit_logs_hot"))
+                    row = result.scalar()
+                    if row and row > 0:
+                        overview["total_requests"] = row
+            except Exception:
+                pass
+
         overview["rate_limit_summary"] = {
             "total_allowed": total_allowed,
             "total_rejected": total_rejected,
-            "rejection_rate": round(total_rejected / (total_allowed + total_rejected), 4) if (total_allowed + total_rejected) > 0 else 0,
+            "rejection_rate": round(effective_rejected / effective_total, 4) if effective_total > 0 else 0,
         }
+
+        # 存储连接状态
+        storage_status = {}
+        try:
+            await redis.ping()
+            storage_status["redis"] = "connected"
+        except Exception as e:
+            storage_status["redis"] = f"disconnected: {str(e)}"
+
+        try:
+            from app.core.database import engine
+            async with engine.connect():
+                storage_status["database"] = "connected"
+        except Exception as e:
+            storage_status["database"] = f"disconnected: {str(e)}"
+
+        try:
+            from app.core.elasticsearch import get_es_client
+            es = await get_es_client()
+            if es:
+                storage_status["elasticsearch"] = "connected"
+            else:
+                storage_status["elasticsearch"] = "not_configured"
+        except Exception as e:
+            storage_status["elasticsearch"] = f"disconnected: {str(e)}"
+
+        overview["storage_status"] = storage_status
 
         # 服务节点概览
         from app.services.service_discovery import ServiceDiscovery

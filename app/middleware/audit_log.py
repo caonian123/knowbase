@@ -71,61 +71,57 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
     STREAM_KEY = "audit:logs_stream"
 
     async def dispatch(self, request: Request, call_next) -> Response:
-        # 中间件开关：关闭时直接放行，但仍然生成 request_id 和 client_ip（下游依赖）
-        if not settings.AUDIT_LOG_ENABLED:
-            request.state.request_id = str(uuid.uuid4())
-            request.state.client_ip = self._get_client_ip(request)
-            return await call_next(request)
+        request_id = str(uuid.uuid4())
+        request.state.request_id = request_id
+        request.state.client_ip = self._get_client_ip(request)
 
         path = request.url.path
 
-        # 跳过不需要记录的路径
-        if path in SKIP_PATHS:
-            request.state.request_id = str(uuid.uuid4())
-            request.state.client_ip = self._get_client_ip(request)
-            return await call_next(request)
+        skip_path = (
+            path in SKIP_PATHS
+            or any(path.endswith(ext) for ext in SKIP_EXTENSIONS)
+            or "/statics/" in path
+            or "/static/" in path
+        )
 
-        # 跳过静态资源
-        if any(path.endswith(ext) for ext in SKIP_EXTENSIONS):
-            request.state.request_id = str(uuid.uuid4())
-            request.state.client_ip = self._get_client_ip(request)
-            return await call_next(request)
-
-        if "/statics/" in path or "/static/" in path:
-            request.state.request_id = str(uuid.uuid4())
-            request.state.client_ip = self._get_client_ip(request)
-            return await call_next(request)
-
-        # 生成 request_id
-        request_id = str(uuid.uuid4())
-        request.state.request_id = request_id
-
-        # 采集客户端IP并注入上下文（下游中间件依赖此字段）
-        client_ip = self._get_client_ip(request)
-        request.state.client_ip = client_ip
+        if settings.AUDIT_LOG_ENABLED and not skip_path:
+            try:
+                body_bytes = await request.body()
+                request_body = body_bytes.decode("utf-8")[:5000]
+                request_body = _sanitize_body(request_body)
+            except Exception:
+                request_body = ""
+        else:
+            request_body = ""
 
         start_time = time.perf_counter()
-
-        # 采集请求信息
-        request_body = ""
-        try:
-            body_bytes = await request.body()
-            request_body = body_bytes.decode("utf-8")[:5000]
-            request_body = _sanitize_body(request_body)
-        except Exception:
-            pass
-
-        # 执行请求
         response = await call_next(request)
-
-        # 计算耗时
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
-        # 判断当前阶段和模块
-        phase = "response"
         module = _infer_module(path)
 
-        # 构建审计日志
+        if settings.METRICS_ENABLED and not skip_path:
+            try:
+                from app.core.metrics import gateway_requests_total, gateway_request_duration_seconds
+                gateway_requests_total.labels(
+                    method=request.method,
+                    path=path,
+                    status_code=response.status_code,
+                    module=module,
+                ).inc()
+                gateway_request_duration_seconds.labels(
+                    method=request.method,
+                    path=path,
+                    module=module,
+                ).observe(duration_ms / 1000.0)
+            except Exception:
+                pass
+
+        if not settings.AUDIT_LOG_ENABLED or skip_path:
+            return response
+
+        client_ip = request.state.client_ip
+
         log_doc = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "request_id": request_id,
@@ -142,11 +138,10 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
             "username": getattr(request.state, "username", None),
             "auth_type": getattr(request.state, "auth_type", None),
             "request_headers": _sanitize_headers(dict(request.headers)),
-            "phase": phase,
+            "phase": "response",
             "module": module,
         }
 
-        # 异步投递到 Redis Stream（不阻塞响应）
         try:
             redis = await get_redis()
             await redis.xadd(
@@ -157,23 +152,11 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
         except Exception as e:
             logger.warning(f"Failed to deliver audit log to Redis Stream: {e}")
 
-        # Phase 6: Prometheus 指标记录
         try:
-            from app.core.metrics import gateway_requests_total, gateway_request_duration_seconds, audit_log_delivered_total
-            gateway_requests_total.labels(
-                method=request.method,
-                path=path,
-                status_code=response.status_code,
-                module=module,
-            ).inc()
-            gateway_request_duration_seconds.labels(
-                method=request.method,
-                path=path,
-                module=module,
-            ).observe(duration_ms / 1000.0)
+            from app.core.metrics import audit_log_delivered_total
             audit_log_delivered_total.labels(module=module).inc()
         except Exception:
-            pass  # 指标记录不应影响主流程
+            pass
 
         return response
 
