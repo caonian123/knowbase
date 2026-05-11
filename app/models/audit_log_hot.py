@@ -32,6 +32,7 @@ class AuditLogHot(Base):
     headers_hash = Column(String(64), nullable=True, comment="请求头哈希")
     body_hash = Column(String(64), nullable=True, comment="请求体哈希")
     error_message = Column(Text, nullable=True, comment="错误信息")
+    auth_type = Column(String(20), nullable=True, comment="认证类型: api_key/jwt/oauth2")
     phase = Column(String(20), nullable=True, comment="处理阶段")
     module = Column(String(20), nullable=True, comment="模块")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), comment="创建时间")

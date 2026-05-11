@@ -284,6 +284,7 @@ class AuditLogArchiver:
                         headers_hash VARCHAR(64),
                         body_hash VARCHAR(64),
                         error_message TEXT,
+                        auth_type VARCHAR(20),
                         phase VARCHAR(20),
                         module VARCHAR(20),
                         created_at TIMESTAMPTZ DEFAULT NOW()
@@ -310,6 +311,7 @@ class AuditLogArchiver:
                         headers_hash VARCHAR(64),
                         body_hash VARCHAR(64),
                         error_message TEXT,
+                        auth_type VARCHAR(20),
                         phase VARCHAR(20),
                         module VARCHAR(20),
                         created_at TIMESTAMPTZ DEFAULT NOW()
@@ -327,6 +329,24 @@ class AuditLogArchiver:
                 await db.execute(text("""
                     CREATE INDEX IF NOT EXISTS idx_audit_archive_timestamp 
                     ON sys_audit_logs_archive (timestamp)
+                """))
+
+                await db.execute(text("""
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_name = 'sys_audit_logs_hot' AND column_name = 'auth_type'
+                        ) THEN
+                            ALTER TABLE sys_audit_logs_hot ADD COLUMN auth_type VARCHAR(20);
+                        END IF;
+                        IF NOT EXISTS (
+                            SELECT 1 FROM information_schema.columns
+                            WHERE table_name = 'sys_audit_logs_archive' AND column_name = 'auth_type'
+                        ) THEN
+                            ALTER TABLE sys_audit_logs_archive ADD COLUMN auth_type VARCHAR(20);
+                        END IF;
+                    END$$;
                 """))
 
                 await db.commit()

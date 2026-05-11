@@ -65,6 +65,7 @@ async def migrate_hot_data(days_old: int = 7):
                     "headers_hash": "",
                     "body_hash": "",
                     "error_message": log.error_message,
+                    "auth_type": log.auth_type,
                     "phase": log.phase,
                     "module": log.module,
                 }

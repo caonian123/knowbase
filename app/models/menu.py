@@ -15,7 +15,7 @@ class Menu(Base):
     icon = Column(String(100), default="", comment="图标")
     component = Column(String(255), default="", comment="前端组件路径")
     permission = Column(String(100), default="", comment="所需权限标识")
-    group = Column(String(100), default="", comment="菜单分组")
+    group = Column("group", String(100), default="", comment="菜单分组", quote=True)
     sort_order = Column(Integer, default=0, comment="排序")
     enabled = Column(Boolean, default=True, comment="是否启用")
     is_visible = Column(Boolean, default=True, comment="是否可见")
