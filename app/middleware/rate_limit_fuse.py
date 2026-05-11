@@ -268,7 +268,7 @@ class RateLimitFuseMiddleware(BaseHTTPMiddleware):
         return {"allowed": True, "concurrency_key": None, "rate_limit_key": limit_key}
 
     async def _get_rate_limit_config(self, endpoint, user_id, client_ip) -> dict | None:
-        """按优先级获取限流配置"""
+        """按优先级获取限流配置（使用 pipeline 批量查询）"""
         try:
             redis = await get_redis()
         except Exception:
@@ -283,11 +283,16 @@ class RateLimitFuseMiddleware(BaseHTTPMiddleware):
         keys.append(f"endpoint:{endpoint}")
         keys.append("global")
 
+        # 批量 Pipeline 查询（1 次网络往返替代 N 次串行 GET）
+        pipe = redis.pipeline()
         for key in keys:
-            try:
-                cached = await redis.get(f"rate_limit:config:{key}")
-            except Exception:
-                cached = None
+            pipe.get(f"rate_limit:config:{key}")
+        try:
+            results = await pipe.execute()
+        except Exception:
+            results = [None] * len(keys)
+
+        for key, cached in zip(keys, results):
             if cached:
                 try:
                     import json
@@ -344,12 +349,24 @@ class RateLimitFuseMiddleware(BaseHTTPMiddleware):
             return {"allowed": True}
 
         try:
-            # 先查Redis缓存的熔断器配置key
+            # 先查 Redis 缓存的熔断器完整配置 JSON
             cb_config_key = f"circuit_breaker:config:{endpoint}"
             cached_config = await redis.get(cb_config_key)
 
             cfg = None
-            if not cached_config:
+            if cached_config == "none":
+                # 无配置标记，直接放行
+                return {"allowed": True}
+            elif cached_config and cached_config != "none":
+                # 缓存中有完整配置 JSON，直接反序列化（无需再查 DB）
+                try:
+                    import json as _json
+                    cfg_data = _json.loads(cached_config)
+                    cfg = type("CircuitBreakerConfigRow", (), cfg_data)()
+                except (json.JSONDecodeError, TypeError):
+                    cfg = None
+
+            if cfg is None and cached_config != "none":
                 # 查询数据库
                 try:
                     async with AsyncSessionLocal() as db:
@@ -373,15 +390,22 @@ class RateLimitFuseMiddleware(BaseHTTPMiddleware):
                         pass
                     return {"allowed": True}
 
-                # 缓存配置key
+                # 缓存完整配置 JSON（而非仅标记 "1"），后续请求可跳过 DB
                 try:
-                    await redis.setex(cb_config_key, 300, "1")
+                    import json as _json
+                    cfg_data = {
+                        "failure_threshold": cfg.failure_threshold,
+                        "recovery_timeout": cfg.recovery_timeout,
+                        "success_threshold": cfg.success_threshold,
+                        "min_requests": cfg.min_requests,
+                        "slow_call_threshold": cfg.slow_call_threshold,
+                        "slow_call_rate_threshold": cfg.slow_call_rate_threshold,
+                    }
+                    await redis.setex(cb_config_key, 300, _json.dumps(cfg_data, default=str))
                 except Exception:
                     pass
-            elif cached_config == "none":
-                return {"allowed": True}
-            else:
-                # 从数据库加载配置
+            elif cfg is None and cached_config is None:
+                # 首次查询无缓存，查数据库
                 try:
                     async with AsyncSessionLocal() as db:
                         from sqlalchemy import select
@@ -397,7 +421,26 @@ class RateLimitFuseMiddleware(BaseHTTPMiddleware):
                     return {"allowed": True}
 
                 if not cfg:
+                    try:
+                        await redis.setex(cb_config_key, 60, "none")
+                    except Exception:
+                        pass
                     return {"allowed": True}
+
+                # 缓存完整配置 JSON
+                try:
+                    import json as _json
+                    cfg_data = {
+                        "failure_threshold": cfg.failure_threshold,
+                        "recovery_timeout": cfg.recovery_timeout,
+                        "success_threshold": cfg.success_threshold,
+                        "min_requests": cfg.min_requests,
+                        "slow_call_threshold": cfg.slow_call_threshold,
+                        "slow_call_rate_threshold": cfg.slow_call_rate_threshold,
+                    }
+                    await redis.setex(cb_config_key, 300, _json.dumps(cfg_data, default=str))
+                except Exception:
+                    pass
 
             config = CircuitBreakerConfig(
                 failure_threshold=cfg.failure_threshold,

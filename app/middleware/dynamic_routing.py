@@ -1,6 +1,7 @@
 """动态路由中间件
 请求转发、响应包装、故障转移
 """
+import asyncio
 import json
 import logging
 import time
@@ -24,6 +25,26 @@ from app.models.routing_log import RoutingLog
 from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
+
+# 模块级共享 aiohttp ClientSession（复用 TCP 连接）
+_proxy_session: aiohttp.ClientSession | None = None
+
+
+async def _get_proxy_session() -> aiohttp.ClientSession:
+    """获取共享的代理请求 Session"""
+    global _proxy_session
+    if _proxy_session is None or _proxy_session.closed:
+        timeout = aiohttp.ClientTimeout(total=30)
+        _proxy_session = aiohttp.ClientSession(timeout=timeout)
+    return _proxy_session
+
+
+async def close_proxy_session():
+    """关闭共享 Session（在应用关闭时调用）"""
+    global _proxy_session
+    if _proxy_session and not _proxy_session.closed:
+        await _proxy_session.close()
+    _proxy_session = None
 
 
 class DynamicRoutingMiddleware(BaseHTTPMiddleware):
@@ -98,12 +119,16 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
             service_name = target_config.get("service", "")
             nodes = await ServiceDiscovery.get_healthy_nodes(service_name)
 
-            # 为节点附加 Redis 中的实际连接数
+            # 为节点附加 Redis 中的实际连接数（Pipeline 批量查询，1 次网络往返）
             redis = await get_redis()
-            for node in nodes:
-                conn_key = f"service:{service_name}:connections:{node.get('node_id', '')}"
-                conn_count = await redis.get(conn_key)
-                node["active_connections"] = int(conn_count) if conn_count else 0
+            if nodes:
+                pipe = redis.pipeline()
+                for node in nodes:
+                    conn_key = f"service:{service_name}:connections:{node.get('node_id', '')}"
+                    pipe.get(conn_key)
+                conn_counts = await pipe.execute()
+                for node, count in zip(nodes, conn_counts):
+                    node["active_connections"] = int(count) if count else 0
 
             if not nodes:
                 # 无可用节点，尝试降级
@@ -122,11 +147,35 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
                     },
                 )
 
-            # 5. 灰度发布规则应用
-            async with AsyncSessionLocal() as db:
-                canary_service = CanaryService(db)
-                canary_config = await canary_service.get_active_release(service_name)
-                if canary_config:
+            # 5. 灰度发布规则应用（优先查 Redis 缓存）
+            canary_cache_key = f"canary:config:{service_name}"
+            canary_config = None
+            try:
+                cached_canary = await redis.get(canary_cache_key)
+                if cached_canary and cached_canary != "none":
+                    canary_config = json.loads(cached_canary)
+                elif cached_canary == "none":
+                    canary_config = None
+                else:
+                    async with AsyncSessionLocal() as db:
+                        canary_service = CanaryService(db)
+                        canary_config = await canary_service.get_active_release(service_name)
+                    try:
+                        if canary_config:
+                            await redis.setex(canary_cache_key, 60, json.dumps(canary_config, default=str))
+                        else:
+                            await redis.setex(canary_cache_key, 60, "none")
+                    except Exception:
+                        pass
+            except Exception:
+                # 缓存异常时回退 DB 查询
+                async with AsyncSessionLocal() as db:
+                    canary_service = CanaryService(db)
+                    canary_config = await canary_service.get_active_release(service_name)
+
+            if canary_config:
+                async with AsyncSessionLocal() as db:
+                    canary_service = CanaryService(db)
                     nodes = await canary_service.apply_canary_weights(nodes, canary_config, request)
 
             # 6. 负载均衡选择节点
@@ -271,13 +320,12 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
     async def _forward_request(self, request: Request, node: dict) -> dict:
-        """转发请求到上游节点"""
+        """转发请求到上游节点（复用共享 Session）"""
         # 使用路径改写后的路径（如有），否则使用原始路径
         forward_path = getattr(request.state, "forward_path", None) or request.url.path
         target_url = f"{node['address']}{forward_path}"
 
         body = await request.body()
-        timeout = aiohttp.ClientTimeout(total=30)
 
         # 构建转发 Header：排除 hop-by-hop 头，添加循环防护头
         forward_headers = {
@@ -286,19 +334,19 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
         }
         forward_headers[self._LOOP_PREVENTION_HEADER] = "dynamic-routing"
 
-        async with aiohttp.ClientSession(timeout=timeout) as session:
-            async with session.request(
-                method=request.method,
-                url=target_url,
-                headers=forward_headers,
-                params=request.query_params,
-                data=body,
-            ) as resp:
-                return {
-                    "status_code": resp.status,
-                    "body": await resp.read(),
-                    "headers": dict(resp.headers),
-                }
+        session = await _get_proxy_session()
+        async with session.request(
+            method=request.method,
+            url=target_url,
+            headers=forward_headers,
+            params=request.query_params,
+            data=body,
+        ) as resp:
+            return {
+                "status_code": resp.status,
+                "body": await resp.read(),
+                "headers": dict(resp.headers),
+            }
 
     async def _try_fallback(self, request: Request, endpoint: str, reason: str) -> dict | None:
         """尝试执行降级策略"""
@@ -314,7 +362,22 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
             return None
 
     async def _get_service_config(self, service_name: str, default_lb: str) -> tuple[str, dict | None]:
-        """获取服务的负载均衡策略和故障转移配置"""
+        """获取服务的负载均衡策略和故障转移配置（优先查 Redis 缓存）"""
+        try:
+            redis = await get_redis()
+            svc_config_key = f"service:config:{service_name}"
+            cached = await redis.get(svc_config_key)
+            if cached and cached != "none":
+                try:
+                    data = json.loads(cached)
+                    return data.get("lb_strategy", default_lb), data.get("failover")
+                except (json.JSONDecodeError, TypeError):
+                    pass
+            elif cached == "none":
+                return default_lb, None
+        except Exception:
+            pass
+
         try:
             async with AsyncSessionLocal() as db:
                 result = await db.execute(
@@ -328,13 +391,35 @@ class DynamicRoutingMiddleware(BaseHTTPMiddleware):
                             failover = json.loads(failover)
                         except (json.JSONDecodeError, TypeError):
                             failover = None
+                    # 缓存到 Redis
+                    try:
+                        redis = await get_redis()
+                        cache_data = {
+                            "lb_strategy": config.load_balancer_strategy,
+                            "failover": failover,
+                        }
+                        await redis.setex(svc_config_key, 300, json.dumps(cache_data, default=str))
+                    except Exception:
+                        pass
                     return config.load_balancer_strategy, failover
+                else:
+                    # 无配置，缓存空标记
+                    try:
+                        redis = await get_redis()
+                        await redis.setex(svc_config_key, 60, "none")
+                    except Exception:
+                        pass
         except Exception:
             pass
         return default_lb, None
 
     async def _record_routing_log(self, **kwargs):
-        """记录路由日志"""
+        """记录路由日志（后台异步写入，不阻塞响应）"""
+        asyncio.create_task(self._write_routing_log(**kwargs))
+
+    @staticmethod
+    async def _write_routing_log(**kwargs):
+        """后台任务：写入路由日志到数据库"""
         try:
             async with AsyncSessionLocal() as db:
                 log = RoutingLog(**kwargs)

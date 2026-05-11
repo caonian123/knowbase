@@ -38,7 +38,7 @@ class RBACService:
         try:
             if permissions:
                 await redis.sadd(cache_key, *permissions)
-                await redis.expire(cache_key, 300)
+                await redis.expire(cache_key, 1800)  # 300s → 1800s (30分钟)，权限变更时主动清除
         except Exception:
             pass
 

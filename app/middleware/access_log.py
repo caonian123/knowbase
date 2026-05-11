@@ -7,6 +7,7 @@ P2 #27 修复：明确职责边界
 两者职责不同，但 AccessLog 不再重复生成 request_id，而是复用 AuditLog 注入的 request_id。
 AccessLog 不再承担响应包装职责（已由 ResponseWrapperMiddleware 独立处理）。
 """
+import asyncio
 import json
 import time
 import logging
@@ -65,15 +66,28 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         if "application/json" not in content_type:
             return response
 
-        # 读取响应体
-        response_chunks = []
-        async for chunk in response.body_iterator:
-            if isinstance(chunk, bytes):
-                response_chunks.append(chunk)
-            else:
-                response_chunks.append(chunk.encode("utf-8"))
+        # 优先从 ResponseWrapper 缓存读取响应体，避免重复消费 body_iterator
+        raw_body = getattr(request.state, "_raw_response_body", None)
+        if raw_body is not None:
+            # ResponseWrapper 已缓存，直接复用
+            pass
+        else:
+            # fallback: 自行读取
+            response_chunks = []
+            async for chunk in response.body_iterator:
+                if isinstance(chunk, bytes):
+                    response_chunks.append(chunk)
+                else:
+                    response_chunks.append(chunk.encode("utf-8"))
+            raw_body = b"".join(response_chunks)
 
-        raw_body = b"".join(response_chunks)
+            # 原样返回响应（响应包装由 ResponseWrapperMiddleware 处理）
+            response = Response(
+                content=raw_body,
+                status_code=response.status_code,
+                headers=dict(response.headers),
+                media_type=response.media_type,
+            )
 
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
@@ -82,15 +96,6 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
         if not request_id:
             import uuid
             request_id = str(uuid.uuid4())
-
-        # 读取请求体（仅用于 ES 访问日志，限制大小）
-        request_body = ""
-        try:
-            # 此时 body 已被消费，需要从 raw_body 或跳过
-            # 由于 body 只能读取一次，这里记录响应体即可
-            pass
-        except Exception:
-            pass
 
         # 解析响应体（截断防止 ES 索引过大）
         response_body = ""
@@ -123,21 +128,20 @@ class AccessLogMiddleware(BaseHTTPMiddleware):
             "username": username,
         }
 
-        # 异步写入 ES（不阻塞响应）
+        # 后台异步写入 ES，不阻塞响应返回
+        asyncio.create_task(self._write_to_es(log_doc))
+
+        return response
+
+    @staticmethod
+    async def _write_to_es(log_doc: dict):
+        """后台任务：异步写入 ES"""
         try:
             es = get_es_client()
             index_name = f"{settings.ELASTICSEARCH_INDEX_PREFIX}-{datetime.now(timezone.utc).strftime('%Y.%m.%d')}"
             await es.index(index=index_name, document=log_doc)
         except Exception as e:
             logger.warning(f"Failed to write access log to ES: {e}")
-
-        # 原样返回响应（响应包装由 ResponseWrapperMiddleware 处理）
-        return Response(
-            content=raw_body,
-            status_code=response.status_code,
-            headers=dict(response.headers),
-            media_type=response.media_type,
-        )
 
     @staticmethod
     def _get_client_ip(request: Request) -> str:

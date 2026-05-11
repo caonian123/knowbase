@@ -1,3 +1,4 @@
+import asyncio
 import json
 import time
 import uuid
@@ -142,15 +143,8 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
             "module": module,
         }
 
-        try:
-            redis = await get_redis()
-            await redis.xadd(
-                self.STREAM_KEY,
-                {k: str(v) if v is not None else "" for k, v in log_doc.items()},
-                maxlen=100000,
-            )
-        except Exception as e:
-            logger.warning(f"Failed to deliver audit log to Redis Stream: {e}")
+        # 后台异步投递到 Redis Stream，不阻塞响应返回
+        asyncio.create_task(self._deliver_audit_log(log_doc))
 
         try:
             from app.core.metrics import audit_log_delivered_total
@@ -159,6 +153,19 @@ class AuditLogMiddleware(BaseHTTPMiddleware):
             pass
 
         return response
+
+    @staticmethod
+    async def _deliver_audit_log(log_doc: dict):
+        """后台任务：异步投递审计日志到 Redis Stream"""
+        try:
+            redis = await get_redis()
+            await redis.xadd(
+                AuditLogMiddleware.STREAM_KEY,
+                {k: str(v) if v is not None else "" for k, v in log_doc.items()},
+                maxlen=100000,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to deliver audit log to Redis Stream: {e}")
 
     @staticmethod
     def _get_client_ip(request: Request) -> str:

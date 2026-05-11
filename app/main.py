@@ -230,6 +230,13 @@ async def lifespan(app: FastAPI):
     from app.core.redis_client import close_redis
     await close_redis()
 
+    # 关闭共享代理 Session
+    try:
+        from app.middleware.dynamic_routing import close_proxy_session
+        await close_proxy_session()
+    except Exception:
+        pass
+
 
 app = FastAPI(
     title=settings.APP_NAME,

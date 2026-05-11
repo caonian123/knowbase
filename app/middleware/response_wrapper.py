@@ -114,6 +114,9 @@ class ResponseWrapperMiddleware(BaseHTTPMiddleware):
 
         raw_body = b"".join(response_chunks)
 
+        # 缓存响应体到 request.state，供下游中间件（如 AccessLog）复用，避免重复读取
+        request.state._raw_response_body = raw_body
+
         # 包装响应体
         wrapped_body, is_wrapped = wrap_response_body(raw_body, request)
 

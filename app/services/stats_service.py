@@ -22,26 +22,24 @@ class RateLimitStatsService:
         client_ip: Optional[str] = None,
         allowed: bool = True,
     ):
-        """记录一次限流检查结果"""
+        """记录一次限流检查结果（合并为单次 pipeline）"""
         redis = await get_redis()
         now = datetime.now(timezone.utc)
         hour_key = now.strftime("%Y%m%d%H")
-        day_key = now.strftime("%Y%m%d")
 
-        # 按小时统计
+        # 合并小时级 + 接口级统计为单次 pipeline（1 次网络往返替代 2 次）
         stats_key = f"rate_limit:stats:hourly:{hour_key}"
+        endpoint_stats_key = f"rate_limit:stats:endpoint:{endpoint}:{hour_key}"
+
         pipe = redis.pipeline()
+        # 小时级统计
         pipe.hincrby(stats_key, "total_requests", 1)
         if allowed:
             pipe.hincrby(stats_key, "allowed_requests", 1)
         else:
             pipe.hincrby(stats_key, "rejected_requests", 1)
         pipe.expire(stats_key, 7200)  # 2小时过期
-        await pipe.execute()
-
-        # 按接口统计
-        endpoint_stats_key = f"rate_limit:stats:endpoint:{endpoint}:{hour_key}"
-        pipe = redis.pipeline()
+        # 接口级统计
         pipe.hincrby(endpoint_stats_key, "total", 1)
         if allowed:
             pipe.hincrby(endpoint_stats_key, "allowed", 1)

@@ -202,12 +202,14 @@ def decode_access_token(token: str) -> Optional[dict]:
 # ==================== JWT 黑名单 ====================
 
 async def is_token_blacklisted(token: str) -> bool:
-    """检查 JWT 是否在黑名单中"""
-    payload = decode_access_token(token)
-    if not payload:
+    """检查 JWT 是否在黑名单中（仅提取 jti，避免完整解码开销）"""
+    try:
+        # 仅解码 payload 部分，不验证签名，提取 jti
+        unverified_payload = jwt.get_unverified_claims(token)
+        jti = unverified_payload.get("jti")
+    except Exception:
         return False
 
-    jti = payload.get("jti")
     if not jti:
         return False
 
